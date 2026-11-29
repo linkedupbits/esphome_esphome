@@ -195,14 +195,12 @@ class ElmClient {
 
   // Call once the BLE notify subscription is active.
   void on_connected(uint32_t now) {
-    // All add_query() calls happen during the app's setup(), so queries_ is already final by the
-    // time the BLE link first comes up; init() is a no-op on later reconnects.
-    constexpr size_t num_init_commands = sizeof(INIT_COMMANDS) / sizeof(INIT_COMMANDS[0]);
-    queue_.init(std::max(num_init_commands, queries_.size() * MAX_ITEMS_PER_QUERY));
+    ensure_queue_capacity_();
     reset_();
     state_ = State::INIT;
     for (const char *c : INIT_COMMANDS)
       queue_.push_back({c, -1});
+    report_dropped_();
     send_next_(now);
   }
   void on_disconnected() {
@@ -215,11 +213,15 @@ class ElmClient {
     if (state_ != State::IDLE)
       return;
     state_ = State::RUNNING;
-    // queue_ keeps its capacity between cycles (sized in on_connected()); clear() just resets it
-    // for reuse -- the previous cycle already drained it, since we're only here when IDLE.
+    // A query added after the first connection (add_query() doesn't forbid it, even though
+    // queries are meant to be registered during setup()) needs queue_ to grow to fit it.
+    ensure_queue_capacity_();
+    // queue_ keeps its capacity between cycles; clear() just resets it for reuse -- the previous
+    // cycle already drained it, since we're only here when IDLE.
     queue_.clear();
     for (size_t i = 0; i < queries_.size(); i++)
       enqueue_query_(i);
+    report_dropped_();
     send_next_(now);
   }
 
@@ -255,26 +257,40 @@ class ElmClient {
     int query_idx;
   };
 
-  // A fixed-capacity FIFO of commands, sized once at runtime from the query count. Unlike
-  // std::deque (which allocates in 512-byte blocks on every push/pop), this allocates once and
-  // is only ever cleared and refilled, so it never reallocates after that.
+  // A fixed-capacity FIFO of commands. Unlike std::deque (which allocates in 512-byte blocks on
+  // every push/pop), this only (re)allocates in ensure_capacity(), and never on push_back/clear.
   class CommandQueue {
    public:
-    // A no-op once capacity is already set; see queue_'s call site for why that's safe here.
-    void init(size_t capacity) {
-      if (capacity_ == 0 && capacity > 0) {
-        data_ = std::make_unique<Item[]>(capacity);
-        capacity_ = capacity;
-      }
+    // Grows to at least `min_capacity`, carrying over any existing (sent or still-queued)
+    // items. A no-op -- so allocation-free -- whenever the capacity already suffices, which is
+    // every call after the one that first reaches the eventual high-water mark.
+    void ensure_capacity(size_t min_capacity) {
+      if (min_capacity <= capacity_)
+        return;
+      auto new_data = std::make_unique<Item[]>(min_capacity);
+      for (size_t i = 0; i < size_; i++)
+        new_data[i] = std::move(data_[i]);
+      data_ = std::move(new_data);
+      capacity_ = min_capacity;
     }
     void clear() {
       size_ = 0;
       head_ = 0;
     }
-    // Silently ignores pushes beyond capacity, matching ESPHome's other fixed-capacity containers.
+    // Drops the item if ensure_capacity() wasn't called with enough room; counted so the caller
+    // can report it -- this should never actually happen, so it's a bug if it does.
     void push_back(Item item) {
-      if (size_ < capacity_)
+      if (size_ < capacity_) {
         data_[size_++] = std::move(item);
+      } else {
+        dropped_++;
+      }
+    }
+    // Returns the count of pushes dropped since the last call, resetting it to 0.
+    size_t take_dropped() {
+      size_t d = dropped_;
+      dropped_ = 0;
+      return d;
     }
     bool empty() const { return head_ >= size_; }
     Item &front() { return data_[head_]; }
@@ -300,6 +316,7 @@ class ElmClient {
     size_t capacity_{0};
     size_t size_{0};
     size_t head_{0};
+    size_t dropped_{0};
   };
 
   // Echo off, linefeeds off, spaces off, headers on, auto-format on, ISO 15765-4 11 bit/500 kbaud,
@@ -319,6 +336,19 @@ class ElmClient {
     have_msg_ = false;
     last_error_.clear();
     cur_req_ = cur_resp_ = 0xFFFF;
+  }
+
+  // The most queue_ ever needs to hold at once: the init handshake, or one full poll cycle.
+  void ensure_queue_capacity_() {
+    constexpr size_t num_init_commands = sizeof(INIT_COMMANDS) / sizeof(INIT_COMMANDS[0]);
+    queue_.ensure_capacity(std::max(num_init_commands, queries_.size() * MAX_ITEMS_PER_QUERY));
+  }
+
+  // Logs (once) if queue_ ever had to drop a command -- it shouldn't, since ensure_queue_capacity_()
+  // is called before every use; a drop here means that sizing is wrong.
+  void report_dropped_() {
+    if (size_t d = queue_.take_dropped(); d > 0)
+      error_(size_to_str(d) + " commands dropped, queue capacity too small (this is a bug)");
   }
 
   static std::string size_to_str(size_t v) {
