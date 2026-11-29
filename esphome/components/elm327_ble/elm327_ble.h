@@ -13,13 +13,12 @@
 #ifdef USE_ESP32
 #include <esp_gattc_api.h>
 
-namespace esphome {
-namespace elm327_ble {
+namespace esphome::elm327_ble {
 
 // An ELM327 OBD adapter on BLE (LELink2: service 0xFFE0, characteristic 0xFFE1 for both
 // directions, notify for replies). Sets the adapter up once the notify subscription is active,
 // then on every update() sends each registered UDS query in turn and reports the replies
-// (PCI stripped, byte 0 = response SID) to the result callbacks. Vehicle-specific components
+// (PCI stripped, with the response SID as the first byte) to the result callbacks. Vehicle-specific components
 // register their queries and decode the replies; this component knows nothing about any car.
 class Elm327Ble : public PollingComponent, public ble_client::BLEClientNode {
  public:
@@ -78,7 +77,6 @@ class Elm327Ble : public PollingComponent, public ble_client::BLEClientNode {
   esp32_ble_tracker::ESPBTUUID char_uuid_{esp32_ble_tracker::ESPBTUUID::from_uint16(0xFFE1)};
 };
 
-}  // namespace elm327_ble
-}  // namespace esphome
+}  // namespace esphome::elm327_ble
 
 #endif  // USE_ESP32

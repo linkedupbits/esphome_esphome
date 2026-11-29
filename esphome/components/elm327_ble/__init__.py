@@ -1,24 +1,30 @@
 import re
 
 import esphome.codegen as cg
-import esphome.config_validation as cv
 from esphome.components import ble_client
-from esphome.const import CONF_ID, CONF_NAME
+import esphome.config_validation as cv
+from esphome.const import (
+    CONF_CHARACTERISTIC_UUID,
+    CONF_ID,
+    CONF_NAME,
+    CONF_SERVICE,
+    CONF_SERVICE_UUID,
+)
 
-DEPENDENCIES = ["esp32", "ble_client"]
 AUTO_LOAD = ["text_sensor"]
+DEPENDENCIES = ["esp32", "ble_client"]
+DOMAIN = "elm327_ble"
 
 CONF_ELM327_BLE_ID = "elm327_ble_id"
 CONF_QUERIES = "queries"
 CONF_REQUEST_ID = "request_id"
 CONF_RESPONSE_ID = "response_id"
-CONF_SERVICE = "service"
-CONF_SERVICE_UUID = "service_uuid"
-CONF_CHARACTERISTIC_UUID = "characteristic_uuid"
 CONF_COMMAND_TIMEOUT = "command_timeout"
 
 elm327_ble_ns = cg.esphome_ns.namespace("elm327_ble")
-Elm327Ble = elm327_ble_ns.class_("Elm327Ble", cg.PollingComponent, ble_client.BLEClientNode)
+Elm327Ble = elm327_ble_ns.class_(
+    "Elm327Ble", cg.PollingComponent, ble_client.BLEClientNode
+)
 
 
 def hex_service(value):
@@ -49,7 +55,9 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_SERVICE_UUID, default=0xFFE0): cv.hex_uint16_t,
             cv.Optional(CONF_CHARACTERISTIC_UUID, default=0xFFE1): cv.hex_uint16_t,
             # How long to wait for the adapter's '>' prompt after each command.
-            cv.Optional(CONF_COMMAND_TIMEOUT, default="5s"): cv.positive_time_period_milliseconds,
+            cv.Optional(
+                CONF_COMMAND_TIMEOUT, default="5s"
+            ): cv.positive_time_period_milliseconds,
         }
     )
     .extend(cv.polling_component_schema("60s"))
@@ -65,4 +73,12 @@ async def to_code(config):
     cg.add(var.set_char_uuid16(config[CONF_CHARACTERISTIC_UUID]))
     cg.add(var.set_command_timeout(config[CONF_COMMAND_TIMEOUT]))
     for q in config[CONF_QUERIES]:
-        cg.add(var.add_query(q[CONF_NAME], q[CONF_REQUEST_ID], q[CONF_RESPONSE_ID], q[CONF_SERVICE], False))
+        cg.add(
+            var.add_query(
+                q[CONF_NAME],
+                q[CONF_REQUEST_ID],
+                q[CONF_RESPONSE_ID],
+                q[CONF_SERVICE],
+                False,
+            )
+        )

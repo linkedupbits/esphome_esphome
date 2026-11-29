@@ -4,10 +4,9 @@
 
 #ifdef USE_ESP32
 
-namespace esphome {
-namespace elm327_ble {
+namespace esphome::elm327_ble {
 
-static const char *const TAG = "elm327_ble";
+ESPHOME_LOG_TAG(TAG, "elm327_ble");
 
 void Elm327Ble::setup() {
   this->client_.set_send([this](const std::string &s) { return this->write_(s); });
@@ -24,9 +23,11 @@ void Elm327Ble::setup() {
     std::string hex = to_hex(data);
     ESP_LOGD(TAG, "%s (0x%03X->0x%03X %s): %s", q.name.c_str(), q.request_id, q.response_id, q.service.c_str(),
              hex.c_str());
-    if (this->raw_ != nullptr) this->raw_->publish_state(q.name + "=" + hex);
+    if (this->raw_ != nullptr)
+      this->raw_->publish_state(q.name + "=" + hex);
     this->cycle_replies_++;
-    for (auto &cb : this->on_result_) cb(q, data);
+    for (auto &cb : this->on_result_)
+      cb(q, data);
   });
 }
 
@@ -43,7 +44,8 @@ void Elm327Ble::loop() {
   // A poll cycle ended: finished, or aborted by a timeout or a disconnect.
   if (this->cycle_running_ && this->client_.state() != ElmClient::State::RUNNING) {
     this->cycle_running_ = false;
-    for (auto &cb : this->on_cycle_end_) cb(this->cycle_replies_);
+    for (auto &cb : this->on_cycle_end_)
+      cb(this->cycle_replies_);
   }
 }
 
@@ -66,19 +68,22 @@ void Elm327Ble::dump_config() {
   char svc[esp32_ble_tracker::UUID_STR_LEN], chr[esp32_ble_tracker::UUID_STR_LEN];
   ESP_LOGCONFIG(TAG, "  Service: %s, characteristic: %s", this->service_uuid_.to_str(svc),
                 this->char_uuid_.to_str(chr));
-  for (const auto &q : this->client_.queries())
+  for (const auto &q : this->client_.queries()) {
     ESP_LOGCONFIG(TAG, "  Query %s: 0x%03X->0x%03X %s%s", q.name.c_str(), q.request_id, q.response_id,
-                  q.service.c_str(), q.gate ? " (gate)" : "");
+                  q.service.c_str(), q.gate ? LOG_STR_LITERAL(" (gate)") : LOG_STR_LITERAL(""));
+  }
   LOG_UPDATE_INTERVAL(this);
 }
 
 bool Elm327Ble::write_(const std::string &text) {
-  if (this->char_handle_ == 0 || this->parent() == nullptr) return false;
-  esp_err_t err = esp_ble_gattc_write_char(this->parent()->get_gattc_if(), this->parent()->get_conn_id(),
-                                           this->char_handle_, text.size(),
-                                           reinterpret_cast<uint8_t *>(const_cast<char *>(text.data())),
-                                           ESP_GATT_WRITE_TYPE_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (err != ESP_OK) ESP_LOGW(TAG, "BLE write failed: %d", err);
+  if (this->char_handle_ == 0 || this->parent() == nullptr)
+    return false;
+  esp_err_t err = esp_ble_gattc_write_char(
+      this->parent()->get_gattc_if(), this->parent()->get_conn_id(), this->char_handle_, text.size(),
+      reinterpret_cast<uint8_t *>(const_cast<char *>(text.data())), ESP_GATT_WRITE_TYPE_RSP, ESP_GATT_AUTH_REQ_NONE);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "BLE write failed: %d", err);
+  }
   return err == ESP_OK;
 }
 
@@ -87,17 +92,23 @@ void Elm327Ble::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t ga
                                     esp_ble_gattc_cb_param_t *param) {
   switch (event) {
     case ESP_GATTC_OPEN_EVT:
-      if (param->open.status == ESP_GATT_OK) ESP_LOGI(TAG, "Adapter connected");
+      if (param->open.status == ESP_GATT_OK) {
+        ESP_LOGI(TAG, "Adapter connected");
+      }
       break;
     case ESP_GATTC_DISCONNECT_EVT: {
       // Only a real link loss is news; a failed connect attempt also ends up here.
       bool was_up = this->subscribed_;
-      if (was_up) ESP_LOGW(TAG, "Adapter disconnected");
+      if (was_up) {
+        ESP_LOGW(TAG, "Adapter disconnected");
+      }
       this->subscribed_ = false;
       this->char_handle_ = 0;
       this->client_.on_disconnected();
-      if (was_up)
-        for (auto &cb : this->on_disconnect_) cb();
+      if (was_up) {
+        for (auto &cb : this->on_disconnect_)
+          cb();
+      }
       break;
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
@@ -111,13 +122,15 @@ void Elm327Ble::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t ga
       this->char_handle_ = chr->handle;
       esp_err_t err = esp_ble_gattc_register_for_notify(this->parent()->get_gattc_if(),
                                                         this->parent()->get_remote_bda(), chr->handle);
-      if (err != ESP_OK) ESP_LOGW(TAG, "register_for_notify failed: %d", err);
+      if (err != ESP_OK) {
+        ESP_LOGW(TAG, "register_for_notify failed: %d", err);
+      }
       break;
     }
     case ESP_GATTC_REG_FOR_NOTIFY_EVT: {
-      auto *desc = this->parent()->get_descriptor(
-          this->service_uuid_, this->char_uuid_,
-          esp32_ble_tracker::ESPBTUUID::from_uint16(ESP_GATT_UUID_CHAR_CLIENT_CONFIG));
+      auto *desc =
+          this->parent()->get_descriptor(this->service_uuid_, this->char_uuid_,
+                                         esp32_ble_tracker::ESPBTUUID::from_uint16(ESP_GATT_UUID_CHAR_CLIENT_CONFIG));
       if (desc == nullptr) {
         ESP_LOGW(TAG, "CCCD not found");
         break;
@@ -137,7 +150,8 @@ void Elm327Ble::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t ga
       }
       break;
     case ESP_GATTC_NOTIFY_EVT:
-      if (param->notify.handle != this->char_handle_) break;
+      if (param->notify.handle != this->char_handle_)
+        break;
       this->client_.on_rx(param->notify.value, param->notify.value_len, millis());
       break;
     default:
@@ -145,7 +159,6 @@ void Elm327Ble::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t ga
   }
 }
 
-}  // namespace elm327_ble
-}  // namespace esphome
+}  // namespace esphome::elm327_ble
 
 #endif  // USE_ESP32

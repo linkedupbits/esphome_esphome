@@ -1,0 +1,22 @@
+ble_client:
+  - mac_address: 01:02:03:04:05:06
+    id: test_elm_client
+
+elm327_ble:
+  id: test_elm
+  ble_client_id: test_elm_client
+  update_interval: 60s
+  service_uuid: 0xFFE0
+  characteristic_uuid: 0xFFE1
+  command_timeout: 5s
+  queries:
+    - name: lbc_group1
+      request_id: 0x79B
+      response_id: 0x7BB
+      service: "2101"
+
+text_sensor:
+  - platform: elm327_ble
+    elm327_ble_id: test_elm
+    raw_response:
+      name: Raw Response
