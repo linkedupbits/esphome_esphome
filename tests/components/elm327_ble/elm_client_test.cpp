@@ -138,6 +138,26 @@ TEST_F(ElmClientCycleTest, PositiveReplyReachesResultCallback) {
   EXPECT_EQ(client_.state(), ElmClient::State::IDLE);
 }
 
+// A query registered after the BLE link is already up needs queue_ to grow to fit it; it must
+// not be silently dropped.
+TEST_F(ElmClientCycleTest, QueryAddedAfterConnectStillPolls) {
+  ASSERT_TRUE(client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
+  finish_init_();
+  ASSERT_EQ(client_.state(), ElmClient::State::IDLE);
+
+  ASSERT_TRUE(client_.add_query({"b", 0x797, 0x79A, "2201"}));
+
+  sent_.clear();
+  client_.start_cycle(now_);
+  while (sent_.size() < 12)
+    feed_line_("OK");
+  EXPECT_EQ(sent_[5], "2101\r");
+  EXPECT_EQ(sent_[11], "2201\r");
+
+  for (const auto &e : errors_)
+    EXPECT_EQ(e.find("dropped"), std::string::npos) << e;
+}
+
 TEST_F(ElmClientCycleTest, CanErrorSkipsRestOfThatEcu) {
   ASSERT_TRUE(client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
   ASSERT_TRUE(client_.add_query({"b", 0x79B, 0x7BB, "2102"}));
