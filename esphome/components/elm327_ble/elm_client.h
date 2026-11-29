@@ -3,21 +3,22 @@
 // through an ELM327 adapter (here a LELink2 over BLE). No ESPHome dependencies so it can be
 // unit-tested on a PC.
 //
-// Assumed ELM settings (see init_commands_): echo off, linefeeds off, spaces off, headers ON,
+// Assumed ELM settings (see INIT_COMMANDS): echo off, linefeeds off, spaces off, headers ON,
 // auto-formatting ON (ELM adds/strips nothing for us except flow control), protocol 6
 // (ISO 15765-4, 11 bit, 500 kbaud). With headers on the ELM prints every CAN frame as
 // "<3 hex id><PCI + data bytes>", e.g. "7BB037F2111" or "7BB10..." / "7BB21...".
 // We reassemble multi-frame messages ourselves from those lines.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <cstdio>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
-namespace esphome {
-namespace elm327_ble {
+namespace esphome::elm327_ble {
 
 struct Query {
   std::string name;
@@ -35,9 +36,12 @@ struct IsoTpMessage {
 };
 
 inline int hex_val(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= '0' && c <= '9')
+    return c - '0';
+  if (c >= 'A' && c <= 'F')
+    return c - 'A' + 10;
+  if (c >= 'a' && c <= 'f')
+    return c - 'a' + 10;
   return -1;
 }
 
@@ -45,20 +49,26 @@ inline int hex_val(char c) {
 // Returns false for anything else (OK, NO DATA, echoes, banners, ...).
 inline bool parse_frame_line(const std::string &raw, uint16_t &id, std::vector<uint8_t> &bytes) {
   std::string s;
-  for (char c : raw)
-    if (c != ' ') s.push_back(c);
-  if (s.size() < 5 || s.size() > 3 + 16 || ((s.size() - 3) % 2) != 0) return false;
+  for (char c : raw) {
+    if (c != ' ')
+      s.push_back(c);
+  }
+  if (s.size() < 5 || s.size() > 3 + 16 || ((s.size() - 3) % 2) != 0)
+    return false;
   uint16_t v = 0;
   for (size_t i = 0; i < 3; i++) {
     int h = hex_val(s[i]);
-    if (h < 0) return false;
+    if (h < 0)
+      return false;
     v = static_cast<uint16_t>((v << 4) | h);
   }
-  if (v > 0x7FF) return false;
+  if (v > 0x7FF)
+    return false;
   std::vector<uint8_t> out;
   for (size_t i = 3; i < s.size(); i += 2) {
     int hi = hex_val(s[i]), lo = hex_val(s[i + 1]);
-    if (hi < 0 || lo < 0) return false;
+    if (hi < 0 || lo < 0)
+      return false;
     out.push_back(static_cast<uint8_t>((hi << 4) | lo));
   }
   id = v;
@@ -78,34 +88,48 @@ inline std::string to_hex(const std::vector<uint8_t> &d) {
 
 class IsoTpAssembler {
  public:
-  void reset() { active_ = false; buf_.clear(); }
+  void reset() {
+    active_ = false;
+    buf_.clear();
+  }
 
   // Feed one CAN frame's data bytes (PCI first). Returns true when `out` holds a complete message.
   bool feed(uint16_t id, const std::vector<uint8_t> &d, IsoTpMessage &out) {
-    if (d.empty()) return false;
+    if (d.empty())
+      return false;
     switch (d[0] >> 4) {
       case 0: {  // single frame
         size_t len = d[0] & 0x0F;
-        if (len == 0 || len > 7 || len > d.size() - 1) return false;
+        if (len == 0 || len > 7 || len > d.size() - 1)
+          return false;
         active_ = false;
         out.id = id;
         out.data.assign(d.begin() + 1, d.begin() + 1 + len);
         return true;
       }
       case 1: {  // first frame
-        if (d.size() < 3) return false;
+        if (d.size() < 3)
+          return false;
         expected_ = static_cast<size_t>(((d[0] & 0x0F) << 8) | d[1]);
-        if (expected_ < 8) { active_ = false; return false; }
+        if (expected_ < 8) {
+          active_ = false;
+          return false;
+        }
         active_ = true;
         id_ = id;
         next_seq_ = 1;
         buf_.assign(d.begin() + 2, d.end());
-        if (buf_.size() > 6) buf_.resize(6);
+        if (buf_.size() > 6)
+          buf_.resize(6);
         return false;
       }
       case 2: {  // consecutive frame
-        if (!active_ || id != id_) return false;
-        if ((d[0] & 0x0F) != next_seq_) { active_ = false; return false; }
+        if (!active_ || id != id_)
+          return false;
+        if ((d[0] & 0x0F) != next_seq_) {
+          active_ = false;
+          return false;
+        }
         next_seq_ = (next_seq_ + 1) & 0x0F;
         size_t take = std::min(expected_ - buf_.size(), d.size() - 1);
         buf_.insert(buf_.end(), d.begin() + 1, d.begin() + 1 + take);
@@ -149,14 +173,20 @@ class ElmClient {
     size_t first_of_ecu = queries_.size();
     bool seen_ecu = false;
     for (size_t i = 0; i < queries_.size(); i++) {
-      if (queries_[i].request_id != q.request_id) continue;
-      if (queries_[i].service == q.service) return false;
-      if (!seen_ecu) first_of_ecu = i;
+      if (queries_[i].request_id != q.request_id)
+        continue;
+      if (queries_[i].service == q.service)
+        return false;
+      if (!seen_ecu)
+        first_of_ecu = i;
       seen_ecu = true;
       insert_at = i + 1;
     }
-    if (!seen_ecu) insert_at = queries_.size();
-    else if (q.gate) insert_at = first_of_ecu;  // a gate always runs first for its ECU
+    if (!seen_ecu) {
+      insert_at = queries_.size();
+    } else if (q.gate) {
+      insert_at = first_of_ecu;  // a gate always runs first for its ECU
+    }
     queries_.insert(queries_.begin() + insert_at, std::move(q));
     return true;
   }
@@ -165,9 +195,14 @@ class ElmClient {
 
   // Call once the BLE notify subscription is active.
   void on_connected(uint32_t now) {
+    // All add_query() calls happen during the app's setup(), so queries_ is already final by the
+    // time the BLE link first comes up; init() is a no-op on later reconnects.
+    constexpr size_t num_init_commands = sizeof(INIT_COMMANDS) / sizeof(INIT_COMMANDS[0]);
+    queue_.init(std::max(num_init_commands, queries_.size() * MAX_ITEMS_PER_QUERY));
     reset_();
     state_ = State::INIT;
-    for (const char *c : init_commands_) queue_.push_back({c, -1});
+    for (const char *c : INIT_COMMANDS)
+      queue_.push_back({c, -1});
     send_next_(now);
   }
   void on_disconnected() {
@@ -177,9 +212,14 @@ class ElmClient {
 
   // Queue one poll of every query. Ignored unless idle.
   void start_cycle(uint32_t now) {
-    if (state_ != State::IDLE) return;
+    if (state_ != State::IDLE)
+      return;
     state_ = State::RUNNING;
-    for (size_t i = 0; i < queries_.size(); i++) enqueue_query_(i);
+    // queue_ keeps its capacity between cycles (sized in on_connected()); clear() just resets it
+    // for reuse -- the previous cycle already drained it, since we're only here when IDLE.
+    queue_.clear();
+    for (size_t i = 0; i < queries_.size(); i++)
+      enqueue_query_(i);
     send_next_(now);
   }
 
@@ -215,10 +255,60 @@ class ElmClient {
     int query_idx;
   };
 
+  // A fixed-capacity FIFO of commands, sized once at runtime from the query count. Unlike
+  // std::deque (which allocates in 512-byte blocks on every push/pop), this allocates once and
+  // is only ever cleared and refilled, so it never reallocates after that.
+  class CommandQueue {
+   public:
+    // A no-op once capacity is already set; see queue_'s call site for why that's safe here.
+    void init(size_t capacity) {
+      if (capacity_ == 0 && capacity > 0) {
+        data_ = std::make_unique<Item[]>(capacity);
+        capacity_ = capacity;
+      }
+    }
+    void clear() {
+      size_ = 0;
+      head_ = 0;
+    }
+    // Silently ignores pushes beyond capacity, matching ESPHome's other fixed-capacity containers.
+    void push_back(Item item) {
+      if (size_ < capacity_)
+        data_[size_++] = std::move(item);
+    }
+    bool empty() const { return head_ >= size_; }
+    Item &front() { return data_[head_]; }
+    void pop_front() { head_++; }
+    // Removes not-yet-sent items matching pred, keeping the rest in order. Returns the count removed.
+    template<typename Pred> size_t erase_if(Pred pred) {
+      size_t write = head_, removed = 0;
+      for (size_t read = head_; read < size_; read++) {
+        if (pred(data_[read])) {
+          removed++;
+          continue;
+        }
+        if (write != read)
+          data_[write] = std::move(data_[read]);
+        write++;
+      }
+      size_ = write;
+      return removed;
+    }
+
+   private:
+    std::unique_ptr<Item[]> data_;
+    size_t capacity_{0};
+    size_t size_{0};
+    size_t head_{0};
+  };
+
   // Echo off, linefeeds off, spaces off, headers on, auto-format on, ISO 15765-4 11 bit/500 kbaud,
   // adaptive timing 1, longer timeout (0x64 * 4 ms) for slow multi-frame replies.
-  static constexpr const char *init_commands_[] = {"ATZ",  "ATE0", "ATL0", "ATS0",
-                                                    "ATH1", "ATCAF1", "ATSP6", "ATAT1", "ATST64"};
+  static constexpr const char *INIT_COMMANDS[] = {"ATZ",    "ATE0",  "ATL0",  "ATS0",  "ATH1",
+                                                  "ATCAF1", "ATSP6", "ATAT1", "ATST64"};
+  // Worst case per query in enqueue_query_(): ATSH/ATFCSH/ATFCSD/ATFCSM1 (new ECU) + ATCRA (new
+  // response filter) + the command itself.
+  static constexpr size_t MAX_ITEMS_PER_QUERY = 6;
 
   void reset_() {
     queue_.clear();
@@ -229,6 +319,12 @@ class ElmClient {
     have_msg_ = false;
     last_error_.clear();
     cur_req_ = cur_resp_ = 0xFFFF;
+  }
+
+  static std::string size_to_str(size_t v) {
+    char buf[20];
+    snprintf(buf, sizeof(buf), "%zu", v);
+    return buf;
   }
 
   static std::string hex3(uint16_t v) {
@@ -257,43 +353,44 @@ class ElmClient {
   }
 
   void error_(const std::string &m) {
-    if (on_error_) on_error_(m);
+    if (on_error_)
+      on_error_(m);
   }
 
   // Drops this cycle's remaining queries to one ECU (its header AT commands are harmless).
   void skip_ecu_(uint16_t request_id) {
-    size_t before = queue_.size();
-    for (auto it = queue_.begin(); it != queue_.end();) {
-      if (it->query_idx >= 0 && queries_[it->query_idx].request_id == request_id) {
-        it = queue_.erase(it);
-      } else {
-        ++it;
-      }
-    }
-    if (queue_.size() != before)
-      error_("skipped " + std::to_string(before - queue_.size()) + " queries to 0x" + hex3(request_id) +
-             " (no answer, asleep?)");
+    size_t removed = queue_.erase_if([this, request_id](const Item &it) {
+      return it.query_idx >= 0 && queries_[it.query_idx].request_id == request_id;
+    });
+    if (removed > 0)
+      error_("skipped " + size_to_str(removed) + " queries to 0x" + hex3(request_id) + " (no answer, asleep?)");
   }
 
   void flush_line_() {
     size_t b = line_.find_first_not_of(' ');
-    if (b == std::string::npos) { line_.clear(); return; }
+    if (b == std::string::npos) {
+      line_.clear();
+      return;
+    }
     size_t e = line_.find_last_not_of(' ');
     std::string l = line_.substr(b, e - b + 1);
     line_.clear();
     on_line_(l);
   }
 
-  static bool is_known_error_(const std::string &l) {
-    static const char *k[] = {"NO DATA", "CAN ERROR", "BUFFER FULL", "BUS BUSY", "BUS ERROR",
-                              "FB ERROR", "DATA ERROR", "STOPPED", "UNABLE TO CONNECT", "ERROR"};
-    for (const char *s : k)
-      if (l == s) return true;
+  static bool is_known_error(const std::string &l) {
+    static const char *k[] = {"NO DATA",  "CAN ERROR",  "BUFFER FULL", "BUS BUSY",          "BUS ERROR",
+                              "FB ERROR", "DATA ERROR", "STOPPED",     "UNABLE TO CONNECT", "ERROR"};
+    for (const char *s : k) {
+      if (l == s)
+        return true;
+    }
     return false;
   }
 
   void on_line_(const std::string &l) {
-    if (!waiting_) return;
+    if (!waiting_)
+      return;
     if (cur_query_ >= 0) {
       uint16_t id;
       std::vector<uint8_t> b;
@@ -308,12 +405,16 @@ class ElmClient {
         return;
       }
     }
-    if (l == "?") last_error_ = "adapter rejected '" + cur_cmd_ + "'";
-    else if (is_known_error_(l)) last_error_ = l;
+    if (l == "?") {
+      last_error_ = "adapter rejected '" + cur_cmd_ + "'";
+    } else if (is_known_error(l)) {
+      last_error_ = l;
+    }
   }
 
   void on_prompt_(uint32_t now) {
-    if (!waiting_) return;  // stray prompt
+    if (!waiting_)
+      return;  // stray prompt
     waiting_ = false;
     if (cur_query_ >= 0) {
       const Query &q = queries_[cur_query_];
@@ -324,16 +425,16 @@ class ElmClient {
                  to_hex({msg_.data[2]}));
         } else {
           ok = true;
-          if (on_result_) on_result_(q, msg_.data);
+          if (on_result_)
+            on_result_(q, msg_.data);
         }
       } else {
         error_(q.name + ": " + (last_error_.empty() ? "no response" : last_error_));
       }
-      if (!ok && last_error_ == "CAN ERROR") {
-        // This ECU is asleep. Others may not be (on a Nissan Leaf the meter, 0x743, answers CAN
-        // ERROR while L2 charging but the VCM still answers, 2026-11-23). So skip this ECU only.
-        this->skip_ecu_(q.request_id);
-      } else if (q.gate && !ok) {
+      // Skip the rest of this cycle's queries to this ECU: either it answered CAN ERROR (asleep --
+      // on a Nissan Leaf the meter, 0x743, answers CAN ERROR while L2 charging but the VCM still
+      // answers, 2026-11-23), or it was the gate query and got no positive reply.
+      if (!ok && (last_error_ == "CAN ERROR" || q.gate)) {
         this->skip_ecu_(q.request_id);
       }
     } else if (!last_error_.empty()) {
@@ -344,7 +445,8 @@ class ElmClient {
     last_error_.clear();
     asm_.reset();
     if (queue_.empty()) {
-      if (state_ == State::INIT || state_ == State::RUNNING) state_ = State::IDLE;
+      if (state_ == State::INIT || state_ == State::RUNNING)
+        state_ = State::IDLE;
       return;
     }
     send_next_(now);
@@ -373,7 +475,7 @@ class ElmClient {
   ResultFn on_result_;
   ErrorFn on_error_;
   std::vector<Query> queries_;
-  std::deque<Item> queue_;
+  CommandQueue queue_;
   std::string line_, cur_cmd_, last_error_;
   IsoTpAssembler asm_;
   IsoTpMessage msg_;
@@ -384,5 +486,4 @@ class ElmClient {
   uint32_t sent_at_{0}, timeout_ms_{5000};
 };
 
-}  // namespace elm327_ble
-}  // namespace esphome
+}  // namespace esphome::elm327_ble
