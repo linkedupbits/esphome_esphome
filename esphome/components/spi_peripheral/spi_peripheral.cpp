@@ -30,8 +30,8 @@ void SPIPeripheralComponent::setup() {
   peripheral_config.spics_io_num = this->cs_pin_->get_pin_num();
   peripheral_config.queue_size = this->queue_depth_;
   peripheral_config.flags = 0;
-  peripheral_config.post_setup_cb = nullptr;
-  peripheral_config.post_trans_cb = nullptr;
+  peripheral_config.post_setup_cb = &SPIPeripheralComponent::s_post_setup_cb_;
+  peripheral_config.post_trans_cb = &SPIPeripheralComponent::s_post_trans_cb_;
 
   esp_err_t err = spi_slave_initialize(this->host_, &bus_config, &peripheral_config, SPI_DMA_CH_AUTO);  // NOLINT
   if (err != ESP_OK) {
@@ -53,12 +53,17 @@ void SPIPeripheralComponent::setup() {
   // Pre-queue every slot up front so the hardware always has a transaction ready; the pump
   // task keeps re-queuing each slot as soon as it completes.
   this->transactions_.init(this->queue_depth_);
+  this->slot_contexts_.init(this->queue_depth_);
   for (size_t i = 0; i < this->queue_depth_; i++) {
+    // Constructed first and at its final address (slot_contexts_ never reallocates after
+    // init()), so trans.user below can point at it directly.
+    SlotContext &slot_ctx = this->slot_contexts_.emplace_back(SlotContext{this, i});
+
     spi_slave_transaction_t &trans = this->transactions_.emplace_back();  // NOLINT
     trans.length = static_cast<size_t>(this->transaction_size_) * 8;
     trans.rx_buffer = &this->rx_pool_[i * this->transaction_size_];
     trans.tx_buffer = &this->tx_pool_[i * this->transaction_size_];
-    trans.user = reinterpret_cast<void *>(static_cast<uintptr_t>(i));
+    trans.user = &slot_ctx;
 
     esp_err_t queue_err = spi_slave_queue_trans(this->host_, &trans, portMAX_DELAY);  // NOLINT
     if (queue_err != ESP_OK) {
@@ -84,7 +89,7 @@ void SPIPeripheralComponent::stage_tx_bytes(const uint8_t *data, size_t len) {
 }
 
 void SPIPeripheralComponent::requeue_(spi_slave_transaction_t *trans) {  // NOLINT
-  const auto idx = static_cast<size_t>(reinterpret_cast<uintptr_t>(trans->user));
+  const size_t idx = static_cast<SlotContext *>(trans->user)->index;
   auto *tx_ptr = &this->tx_pool_[idx * this->transaction_size_];
 
   const size_t staged_len = this->next_tx_len_.exchange(0, std::memory_order_acquire);
@@ -98,6 +103,24 @@ void SPIPeripheralComponent::requeue_(spi_slave_transaction_t *trans) {  // NOLI
   esp_err_t err = spi_slave_queue_trans(this->host_, trans, portMAX_DELAY);  // NOLINT
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "spi_slave_queue_trans failed: %s", esp_err_to_name(err));  // NOLINT
+  }
+}
+
+// Real interrupt context: no logging, no heap, no blocking. Fired right after the SPI
+// registers are loaded with this slot's data, before the controller can clock it out.
+void IRAM_ATTR SPIPeripheralComponent::s_post_setup_cb_(spi_slave_transaction_t *trans) {  // NOLINT
+  auto *self = static_cast<SlotContext *>(trans->user)->self;
+  if (self->pre_hook_ != nullptr) {
+    self->pre_hook_(self->hook_ctx_);
+  }
+}
+
+// Real interrupt context: no logging, no heap, no blocking. Fired right after a transaction
+// completes, before requeue_() runs (which happens later, from the pump task).
+void IRAM_ATTR SPIPeripheralComponent::s_post_trans_cb_(spi_slave_transaction_t *trans) {  // NOLINT
+  auto *self = static_cast<SlotContext *>(trans->user)->self;
+  if (self->post_hook_ != nullptr) {
+    self->post_hook_(self->hook_ctx_);
   }
 }
 

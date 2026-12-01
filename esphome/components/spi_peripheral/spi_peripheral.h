@@ -63,9 +63,37 @@ class SPIPeripheralComponent : public Component {
   /// that needs its own send queue and pacing (as fireangel does) owns that above this.
   void stage_tx_bytes(const uint8_t *data, size_t len);
 
+  /// A function invoked directly from the ESP-IDF driver's own transaction callbacks -
+  /// true interrupt context (IRAM, no logging, no heap, no blocking), same contract as
+  /// ac_dimmer's gpio_intr()/timer_intr(). `ctx` is whatever was passed to
+  /// set_transaction_hooks().
+  using TransactionHook = void (*)(void *ctx);
+
+  /// Registers hooks fired at the real hardware-transaction boundary: `pre` just after the
+  /// SPI registers are loaded with the slot about to be clocked out/in (post_setup_cb), and
+  /// `post` right after a transaction completes (post_trans_cb). Either may be nullptr. This
+  /// is the seam a protocol layer needing per-transaction pacing (e.g. toggling a handshake
+  /// GPIO) hooks into without the bus itself knowing what the pin means.
+  void set_transaction_hooks(TransactionHook pre, TransactionHook post, void *ctx) {
+    this->pre_hook_ = pre;
+    this->post_hook_ = post;
+    this->hook_ctx_ = ctx;
+  }
+
  protected:
+  // ESP-IDF's slave_transaction_cb_t only passes back the transaction pointer, not a  // NOLINT
+  // user-data pointer, so each slot's `user` field points at one of these instead of just an
+  // index - it's the only way the (necessarily non-capturing, static) ISR trampolines below
+  // can recover which SPIPeripheralComponent instance they were called for.
+  struct SlotContext {
+    SPIPeripheralComponent *self;
+    size_t index;
+  };
+
   static void pump_task_(void *param);
-  void requeue_(spi_slave_transaction_t *trans);  // NOLINT
+  void requeue_(spi_slave_transaction_t *trans);                           // NOLINT
+  static void IRAM_ATTR s_post_setup_cb_(spi_slave_transaction_t *trans);  // NOLINT
+  static void IRAM_ATTR s_post_trans_cb_(spi_slave_transaction_t *trans);  // NOLINT
 
   InternalGPIOPin *mosi_pin_;
   InternalGPIOPin *miso_pin_;
@@ -80,8 +108,13 @@ class SPIPeripheralComponent : public Component {
   // Sized from transaction_size_/queue_depth_ (runtime config, can differ per instance under
   // MULTI_CONF) once in setup() and never resized - no heap allocation after that.
   FixedVector<spi_slave_transaction_t> transactions_;  // NOLINT
+  FixedVector<SlotContext> slot_contexts_;
   FixedVector<uint8_t> rx_pool_;
   FixedVector<uint8_t> tx_pool_;
+
+  TransactionHook pre_hook_{nullptr};
+  TransactionHook post_hook_{nullptr};
+  void *hook_ctx_{nullptr};
 
   // SOC_SPI_MAXIMUM_BUFFER_SIZE (not the configured transaction_size_) bounds this: it's the
   // real per-chip hardware limit (64 bytes on most variants, 72 on ESP32-S2, confirmed against
