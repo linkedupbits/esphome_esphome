@@ -1,6 +1,6 @@
 import esphome.codegen as cg
-import esphome.config_validation as cv
 from esphome.components import sensor
+import esphome.config_validation as cv
 from esphome.const import (
     DEVICE_CLASS_BATTERY,
     DEVICE_CLASS_CURRENT,
@@ -17,6 +17,8 @@ from esphome.const import (
     UNIT_CELSIUS,
     UNIT_KILOMETER,
     UNIT_KILOMETER_PER_HOUR,
+    UNIT_KILOPASCAL,
+    UNIT_MILLIVOLT,
     UNIT_PERCENT,
     UNIT_VOLT,
     UNIT_WATT,
@@ -27,12 +29,17 @@ from . import CONF_NISSAN_LEAF_OBD_ID, NissanLeafObd, register_field
 DEPENDENCIES = ["nissan_leaf_obd"]
 
 UNIT_AMPERE_HOURS = "Ah"
-UNIT_KILOPASCAL = "kPa"
 UNIT_RPM = "rpm"
-UNIT_MILLIVOLT = "mV"
 
 
-def _s(unit, decimals, device_class=None, icon=None, state_class=STATE_CLASS_MEASUREMENT, category=None):
+def _s(
+    unit,
+    decimals,
+    device_class=None,
+    icon=None,
+    state_class=STATE_CLASS_MEASUREMENT,
+    category=None,
+):
     kw = {"accuracy_decimals": decimals, "state_class": state_class}
     if unit:
         kw["unit_of_measurement"] = unit
@@ -54,7 +61,13 @@ def _tyre():
 
 
 def _count(icon):
-    return _s(None, 0, icon=icon, state_class=STATE_CLASS_TOTAL_INCREASING, category=ENTITY_CATEGORY_DIAGNOSTIC)
+    return _s(
+        None,
+        0,
+        icon=icon,
+        state_class=STATE_CLASS_TOTAL_INCREASING,
+        category=ENTITY_CATEGORY_DIAGNOSTIC,
+    )
 
 
 SENSORS = {
@@ -70,12 +83,21 @@ SENSORS = {
     "cell_voltage_max": _s(UNIT_VOLT, 3, DEVICE_CLASS_VOLTAGE),
     "cell_voltage_average": _s(UNIT_VOLT, 3, DEVICE_CLASS_VOLTAGE),
     "cell_voltage_spread": _s(UNIT_MILLIVOLT, 0, DEVICE_CLASS_VOLTAGE),
-    "cell_min_number": _s(None, 0, icon="mdi:battery-arrow-down", category=ENTITY_CATEGORY_DIAGNOSTIC),
-    "cell_max_number": _s(None, 0, icon="mdi:battery-arrow-up", category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "cell_min_number": _s(
+        None, 0, icon="mdi:battery-arrow-down", category=ENTITY_CATEGORY_DIAGNOSTIC
+    ),
+    "cell_max_number": _s(
+        None, 0, icon="mdi:battery-arrow-up", category=ENTITY_CATEGORY_DIAGNOSTIC
+    ),
     "balancing_cells": _s(None, 0, icon="mdi:scale-balance"),
-    **{f"pack_temperature_{k}": _s(UNIT_CELSIUS, 0, DEVICE_CLASS_TEMPERATURE) for k in range(1, 5)},
     **{
-        f"module_{m}_voltage": _s(UNIT_VOLT, 3, DEVICE_CLASS_VOLTAGE, category=ENTITY_CATEGORY_DIAGNOSTIC)
+        f"pack_temperature_{k}": _s(UNIT_CELSIUS, 0, DEVICE_CLASS_TEMPERATURE)
+        for k in range(1, 5)
+    },
+    **{
+        f"module_{m}_voltage": _s(
+            UNIT_VOLT, 3, DEVICE_CLASS_VOLTAGE, category=ENTITY_CATEGORY_DIAGNOSTIC
+        )
         for m in range(1, 25)
     },
     # Vehicle control module (VCM)
@@ -93,7 +115,12 @@ SENSORS = {
     "motor_power": _power(),
     "speed": _s(UNIT_KILOMETER_PER_HOUR, 1, DEVICE_CLASS_SPEED),
     # Instrument cluster (meter)
-    "odometer": _s(UNIT_KILOMETER, 0, DEVICE_CLASS_DISTANCE, state_class=STATE_CLASS_TOTAL_INCREASING),
+    "odometer": _s(
+        UNIT_KILOMETER,
+        0,
+        DEVICE_CLASS_DISTANCE,
+        state_class=STATE_CLASS_TOTAL_INCREASING,
+    ),
     "range_remaining": _s(UNIT_KILOMETER, 1, DEVICE_CLASS_DISTANCE),
     "tyre_pressure_front_right": _tyre(),
     "tyre_pressure_front_left": _tyre(),

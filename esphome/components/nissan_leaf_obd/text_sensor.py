@@ -1,6 +1,6 @@
 import esphome.codegen as cg
-import esphome.config_validation as cv
 from esphome.components import text_sensor
+import esphome.config_validation as cv
 from esphome.const import DEVICE_CLASS_TIMESTAMP
 
 from . import CONF_NISSAN_LEAF_OBD_ID, NissanLeafObd, register_field
@@ -17,17 +17,14 @@ TEXT_SENSORS = {
     "charge_mode": text_sensor.text_sensor_schema(icon="mdi:ev-station"),
 }
 
-CONFIG_SCHEMA = (
-    cv.Schema(
-        {
-            cv.GenerateID(CONF_NISSAN_LEAF_OBD_ID): cv.use_id(NissanLeafObd),
-            cv.Optional(CONF_LAST_UPDATE): text_sensor.text_sensor_schema(
-                icon="mdi:clock-check-outline", device_class=DEVICE_CLASS_TIMESTAMP
-            ),
-        }
-    )
-    .extend({cv.Optional(key): schema for key, schema in TEXT_SENSORS.items()})
-)
+CONFIG_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(CONF_NISSAN_LEAF_OBD_ID): cv.use_id(NissanLeafObd),
+        cv.Optional(CONF_LAST_UPDATE): text_sensor.text_sensor_schema(
+            icon="mdi:clock-check-outline", device_class=DEVICE_CLASS_TIMESTAMP
+        ),
+    }
+).extend({cv.Optional(key): schema for key, schema in TEXT_SENSORS.items()})
 
 
 async def to_code(config):
@@ -36,4 +33,6 @@ async def to_code(config):
         cg.add(hub.set_last_update_text_sensor(await text_sensor.new_text_sensor(conf)))
     for key in TEXT_SENSORS:
         if conf := config.get(key):
-            await register_field(hub, key, "set_text_sensor", await text_sensor.new_text_sensor(conf))
+            await register_field(
+                hub, key, "set_text_sensor", await text_sensor.new_text_sensor(conf)
+            )

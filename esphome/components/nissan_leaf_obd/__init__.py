@@ -1,10 +1,11 @@
 import esphome.codegen as cg
-import esphome.config_validation as cv
 from esphome.components.elm327_ble import CONF_ELM327_BLE_ID, Elm327Ble
+import esphome.config_validation as cv
 from esphome.const import CONF_ID
 
-DEPENDENCIES = ["elm327_ble"]
 AUTO_LOAD = ["text_sensor", "sensor", "binary_sensor"]
+DEPENDENCIES = ["elm327_ble"]
+DOMAIN = "nissan_leaf_obd"
 
 CONF_RESTORE_VALUES = "restore_values"
 CONF_NISSAN_LEAF_OBD_ID = "nissan_leaf_obd_id"

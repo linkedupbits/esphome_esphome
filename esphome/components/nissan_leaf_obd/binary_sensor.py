@@ -1,6 +1,6 @@
 import esphome.codegen as cg
-import esphome.config_validation as cv
 from esphome.components import binary_sensor
+import esphome.config_validation as cv
 from esphome.const import DEVICE_CLASS_POWER
 
 from . import CONF_NISSAN_LEAF_OBD_ID, NissanLeafObd, register_field
@@ -24,4 +24,9 @@ async def to_code(config):
     hub = await cg.get_variable(config[CONF_NISSAN_LEAF_OBD_ID])
     for key in BINARY_SENSORS:
         if conf := config.get(key):
-            await register_field(hub, key, "set_binary_sensor", await binary_sensor.new_binary_sensor(conf))
+            await register_field(
+                hub,
+                key,
+                "set_binary_sensor",
+                await binary_sensor.new_binary_sensor(conf),
+            )
