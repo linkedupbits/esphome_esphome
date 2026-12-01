@@ -33,7 +33,12 @@ void SPIPeripheralComponent::setup() {
   peripheral_config.post_setup_cb = &SPIPeripheralComponent::s_post_setup_cb_;
   peripheral_config.post_trans_cb = &SPIPeripheralComponent::s_post_trans_cb_;
 
-  esp_err_t err = spi_slave_initialize(this->host_, &bus_config, &peripheral_config, SPI_DMA_CH_AUTO);  // NOLINT
+  // DMA requires rx_buffer/tx_buffer to start on a 4-byte boundary and be a multiple of 4
+  // bytes long (the transaction struct's rx_buffer doc comment); transaction_size
+  // can be as small as 1 byte and is capped at 64-72, so DMA buys nothing here and its
+  // alignment requirement only gets in the way - confirmed on real hardware, where
+  // SPI_DMA_CH_AUTO made spi_slave_queue_trans fail with ESP_ERR_NO_MEM for a 1-byte buffer.  // NOLINT
+  esp_err_t err = spi_slave_initialize(this->host_, &bus_config, &peripheral_config, SPI_DMA_DISABLED);  // NOLINT
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "spi_slave_initialize failed: %s", esp_err_to_name(err));  // NOLINT
     this->mark_failed();

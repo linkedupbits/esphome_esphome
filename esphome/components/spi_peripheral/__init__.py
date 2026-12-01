@@ -98,8 +98,13 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(SPIPeripheralComponent),
             # The controller (the WiSafe2 radio module, in the motivating use case) drives
-            # these into us, so from our side they're inputs; MISO is the one line we drive.
-            cv.Required(CONF_MOSI_PIN): pins.internal_gpio_input_pin_schema,
+            # most of these into us, so from our side they're logically inputs - except MOSI,
+            # confirmed on real hardware: ESP-IDF's spicommon_bus_initialize_io() always wires
+            # MOSI's GPIO-matrix *output* signal too, unconditionally, regardless of which
+            # side is the bus controller, so it needs a real output-capable pin or
+            # gpio_matrix_output() silently logs "GPIO number error" and does nothing. CLK and
+            # CS are genuinely input-only here and don't have this problem.
+            cv.Required(CONF_MOSI_PIN): pins.internal_gpio_output_pin_schema,
             cv.Required(CONF_MISO_PIN): pins.internal_gpio_output_pin_schema,
             cv.Required(CONF_CLK_PIN): pins.internal_gpio_input_pin_schema,
             cv.Required(CONF_CS_PIN): pins.internal_gpio_input_pin_schema,
