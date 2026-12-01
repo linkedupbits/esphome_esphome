@@ -68,6 +68,7 @@ void SPIPeripheralComponent::setup() {
     esp_err_t queue_err = spi_slave_queue_trans(this->host_, &trans, portMAX_DELAY);  // NOLINT
     if (queue_err != ESP_OK) {
       ESP_LOGE(TAG, "spi_slave_queue_trans failed: %s", esp_err_to_name(queue_err));  // NOLINT
+      spi_slave_free(this->host_);                                                    // NOLINT
       this->mark_failed();
       return;
     }
@@ -76,6 +77,10 @@ void SPIPeripheralComponent::setup() {
   if (xTaskCreate(&SPIPeripheralComponent::pump_task_, "spi_peripheral", PUMP_TASK_STACK_SIZE, this, PUMP_TASK_PRIORITY,
                   &this->pump_task_handle_) != pdPASS) {
     ESP_LOGE(TAG, "Failed to create transaction pump task");
+    // Nothing will ever call spi_slave_get_trans_result() to drain the queued transactions  // NOLINT
+    // without the pump task, so the bus is unusable either way - release it rather than
+    // leave ESP-IDF holding the host and pins for a component that's marked failed.
+    spi_slave_free(this->host_);  // NOLINT
     this->mark_failed();
   }
 }
@@ -155,6 +160,10 @@ void SPIPeripheralComponent::dump_config() {
                 "  Host: SPI%u_HOST",
                 static_cast<unsigned>(this->mode_), this->transaction_size_, this->queue_depth_,
                 static_cast<unsigned>(this->host_) + 1);
+  ESP_LOGCONFIG(TAG, "  Device attached: %s", YESNO(this->device_ != nullptr));
+  if (this->device_ == nullptr) {
+    ESP_LOGW(TAG, "No device attached; received bytes will be dropped");
+  }
   if (this->is_failed()) {
     ESP_LOGE(TAG, "Setup failed");
   }
