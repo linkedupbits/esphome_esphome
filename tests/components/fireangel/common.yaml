@@ -1,2 +1,3 @@
 fireangel:
   id: wisafe2_gateway
+  spi_peripheral_id: spi_peripheral_bus

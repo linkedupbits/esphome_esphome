@@ -1,2 +1,3 @@
 packages:
+  spi_peripheral: !include ../../test_build_components/common/spi_peripheral/esp32-idf.yaml
   fireangel: !include common.yaml
