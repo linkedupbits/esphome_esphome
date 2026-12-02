@@ -165,9 +165,9 @@ void SPIPeripheralComponent::dump_config() {
                 "  Host: SPI%u_HOST",
                 static_cast<unsigned>(this->mode_), this->transaction_size_, this->queue_depth_,
                 static_cast<unsigned>(this->host_) + 1);
-  ESP_LOGCONFIG(TAG, "  Device attached: %s", YESNO(this->device_ != nullptr));
+  ESP_LOGCONFIG(TAG, "  Device driver attached: %s", YESNO(this->device_ != nullptr));
   if (this->device_ == nullptr) {
-    ESP_LOGW(TAG, "No device attached; received bytes will be dropped");
+    ESP_LOGW(TAG, "No device driver attached; received bytes will be dropped");
   }
   if (this->is_failed()) {
     ESP_LOGE(TAG, "Setup failed");
