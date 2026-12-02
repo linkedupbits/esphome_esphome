@@ -253,6 +253,7 @@ esphome/components/filesystem/* @clydebarrow
 esphome/components/filesystem/image/* @clydebarrow
 esphome/components/filter_lifetime/* @tuct
 esphome/components/fingerprint_grow/* @alexborro @loongyh @OnFreund
+esphome/components/fireangel/* @linkedupbits
 esphome/components/font/* @clydebarrow @esphome/core
 esphome/components/friedrich/* @rwrozelle
 esphome/components/fs3000/* @kahrendt
