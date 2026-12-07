@@ -19,6 +19,7 @@ static constexpr uint8_t WISAFE2_ESCAPED_STOP_BYTE = 0x01;
 
 static constexpr uint8_t WISAFE2_DEVICE_TYPE_CO = 0x41;
 static constexpr uint8_t WISAFE2_DEVICE_TYPE_SMOKE = 0x81;
+static constexpr uint8_t WISAFE2_DEVICE_TYPE_HEAT = 0x82;
 static constexpr uint8_t WISAFE2_DEVICE_TYPE_ALL = 0xFF;
 
 static constexpr uint16_t WISAFE2_MODEL_WST630 = 0x0311;

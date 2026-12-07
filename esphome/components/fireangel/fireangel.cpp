@@ -4,11 +4,18 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
+#include <algorithm>
 #include <cinttypes>
+#include <cstring>
 
 namespace esphome::fireangel {
 
 ESPHOME_LOG_TAG(TAG, "fireangel");
+
+// Placeholder values with no documented meaning upstream, carried over unchanged from the
+// original ws2mqtt project's hardcoded gateway identity.
+static constexpr uint8_t WISAFE2_WELCOME_FLAGS = 0x05;
+static constexpr uint16_t WISAFE2_WELCOME_FIRMWARE = 0x1234;
 
 // Width of each handshake pulse, about what the ws2mqtt ATmega produces by setting the pin high
 // and straight back low; tested on hardware.
@@ -22,19 +29,26 @@ void FireAngelComponent::setup() {
   setup_output_pin(this->handshake_pin_, false);
   this->cs_isr_pin_ = this->cs_pin_->to_isr();
   this->mosi_isr_pin_ = this->mosi_pin_->to_isr();
+  this->miso_isr_pin_ = this->miso_pin_->to_isr();
   this->handshake_isr_pin_ = this->handshake_pin_->to_isr();
   this->selected_ = !this->cs_pin_->digital_read();
   this->clk_pin_->attach_interrupt(&FireAngelComponent::clk_isr_, this, gpio::INTERRUPT_RISING_EDGE);
   this->cs_pin_->attach_interrupt(&FireAngelComponent::cs_isr_, this, gpio::INTERRUPT_ANY_EDGE);
+  this->run_discovery_(millis());
 }
 
-// Mode 0: the gateway samples MOSI on each rising clock edge.
+// Mode 0: the controller samples MISO and the gateway samples MOSI on each rising clock edge.
+// The next MISO bit is set right after the edge; the next edge is about 16 us later.
 void IRAM_ATTR FireAngelComponent::clk_isr_(FireAngelComponent *self) {
   if (!self->selected_)
     return;
   self->rx_shift_ = (self->rx_shift_ << 1) | (self->mosi_isr_pin_.digital_read() ? 1 : 0);
   if (self->rx_bits_ < UINT8_MAX)
     self->rx_bits_++;
+  if (self->tx_byte_) {
+    self->tx_shift_ <<= 1;
+    self->miso_isr_pin_.digital_write((self->tx_shift_ & 0x80) != 0);
+  }
 }
 
 void IRAM_ATTR FireAngelComponent::cs_isr_(FireAngelComponent *self) {
@@ -46,6 +60,26 @@ void IRAM_ATTR FireAngelComponent::cs_isr_(FireAngelComponent *self) {
   if (selected) {
     self->rx_shift_ = 0;
     self->rx_bits_ = 0;
+    // Decided once per byte, so a frame loop() starts mid-byte begins with the next byte.
+    self->tx_byte_ = self->tx_active_.load(std::memory_order_acquire);
+    if (self->tx_byte_) {
+      self->tx_shift_ = self->tx_buf_[self->tx_pos_];
+      self->miso_isr_pin_.digital_write((self->tx_shift_ & 0x80) != 0);
+    }
+    return;
+  }
+
+  if (self->tx_byte_) {
+    // As ws2mqtt: whatever the controller clocks in while the gateway sends is ignored, the
+    // handshake drops after every byte and rises again while bytes remain.
+    self->handshake_isr_pin_.digital_write(false);
+    if (++self->tx_pos_ >= self->tx_len_) {
+      self->miso_isr_pin_.digital_write(false);
+      self->tx_active_.store(false, std::memory_order_release);
+    } else {
+      delayMicroseconds(HANDSHAKE_PULSE_US);
+      self->handshake_isr_pin_.digital_write(true);
+    }
     return;
   }
 
@@ -102,6 +136,41 @@ void FireAngelComponent::receive_byte_(uint8_t b, uint32_t now) {
   }
 }
 
+void FireAngelComponent::start_tx_(uint32_t now) {
+  const TxFrame &frame = this->tx_queue_[this->tx_head_];
+  std::memcpy(this->tx_buf_.data(), frame.data.data(), frame.len);
+  this->tx_len_ = frame.len;
+  this->tx_attempts_ = frame.attempts + 1;
+  this->tx_pos_ = 0;
+  this->tx_head_ = (this->tx_head_ + 1) % this->tx_queue_.size();
+  this->tx_count_--;
+  this->last_tx_at_ms_ = now;
+  this->tx_active_.store(true, std::memory_order_release);
+  // Asks the controller to clock the frame out, one byte per handshake.
+  this->handshake_pin_->digital_write(true);
+}
+
+void FireAngelComponent::tx_timed_out_() {
+  this->tx_active_.store(false, std::memory_order_release);
+  this->handshake_pin_->digital_write(false);
+  this->miso_pin_->digital_write(false);
+
+  // Only a frame the controller never started on is offered again: resending a partly sent one
+  // would repeat its first bytes.
+  if (this->tx_pos_ == 0 && this->tx_attempts_ < WISAFE2_TX_ATTEMPTS && this->tx_count_ < this->tx_queue_.size()) {
+    this->tx_head_ = (this->tx_head_ + this->tx_queue_.size() - 1) % this->tx_queue_.size();
+    this->tx_count_++;
+    TxFrame &frame = this->tx_queue_[this->tx_head_];
+    std::memcpy(frame.data.data(), this->tx_buf_.data(), this->tx_len_);
+    frame.len = this->tx_len_;
+    frame.attempts = this->tx_attempts_;
+    ESP_LOGV(TAG, "Controller did not take frame 0x%02X, offering it again", this->tx_buf_[0]);
+    return;
+  }
+  ESP_LOGW(TAG, "Dropping frame 0x%02X: controller took %u of %u bytes in %u attempts", this->tx_buf_[0], this->tx_pos_,
+           this->tx_len_, this->tx_attempts_);
+}
+
 void FireAngelComponent::loop() {
   const uint32_t now = App.get_loop_component_start_time();
 
@@ -112,6 +181,59 @@ void FireAngelComponent::loop() {
              WISAFE2_FRAME_TIMEOUT_MS);
     this->rx_frame_len_ = 0;
   }
+
+  if (this->tx_active_.load(std::memory_order_acquire)) {
+    if (now - this->last_tx_at_ms_ >= WISAFE2_TX_TIMEOUT_MS) {
+      this->tx_timed_out_();
+    }
+  } else if (this->tx_count_ > 0 && this->rx_frame_len_ == 0 && now - this->last_tx_at_ms_ >= WISAFE2_TX_PACING_MS) {
+    this->start_tx_(now);
+  }
+
+  if (this->awaiting_sid_ != WISAFE2_SID_NOT_CONNECTED &&
+      now - this->slot_query_at_ms_ >= WISAFE2_SLOT_QUERY_TIMEOUT_MS) {
+    ESP_LOGD(TAG, "No answer yet from slot %u after %" PRIu32 "ms, asking the next slot", this->awaiting_sid_,
+             WISAFE2_SLOT_QUERY_TIMEOUT_MS);
+    this->awaiting_sid_ = WISAFE2_SID_NOT_CONNECTED;
+  }
+  if (this->awaiting_sid_ == WISAFE2_SID_NOT_CONNECTED)
+    this->send_next_slot_query_(now);
+
+  if (now - this->last_discovery_at_ms_ >= WISAFE2_DISCOVERY_INTERVAL_MS) {
+    this->run_discovery_(now);
+  }
+}
+
+void FireAngelComponent::queue_slot_id_query_(uint8_t sid) {
+  if (sid >= 64 || sid == this->own_sid_ || (this->identified_sids_ & (UINT64_C(1) << sid)) != 0)
+    return;
+  if (sid == this->awaiting_sid_ && this->awaiting_subsubtype_ == WISAFE2_DIAG_REMOTE_STATUS_ID)
+    return;
+  this->pending_id_sids_ |= UINT64_C(1) << sid;
+}
+
+void FireAngelComponent::slot_answered_(uint8_t sid, uint8_t subsubtype) {
+  if (sid == this->awaiting_sid_ && subsubtype == this->awaiting_subsubtype_)
+    this->awaiting_sid_ = WISAFE2_SID_NOT_CONNECTED;
+}
+
+// The radio module handles one slot query at a time, so the next goes out only once the last
+// one is answered or has timed out.
+void FireAngelComponent::send_next_slot_query_(uint32_t now) {
+  uint64_t *pending = &this->pending_id_sids_;
+  uint8_t subsubtype = WISAFE2_DIAG_REMOTE_STATUS_ID;
+  if (*pending == 0) {
+    pending = &this->pending_state_sids_;
+    subsubtype = WISAFE2_DIAG_REMOTE_STATUS_STATE;
+  }
+  if (*pending == 0)
+    return;
+  const uint8_t sid = __builtin_ctzll(*pending);
+  *pending &= ~(UINT64_C(1) << sid);
+  this->awaiting_sid_ = sid;
+  this->awaiting_subsubtype_ = subsubtype;
+  this->slot_query_at_ms_ = now;
+  this->send_query_diagnostic_details_(sid, subsubtype);
 }
 
 void FireAngelComponent::handle_frame_(uint8_t *data, size_t len) {
@@ -126,6 +248,7 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
   switch (cmd) {
     case WISAFE2_CMD_REQUEST_WELCOME:
       ESP_LOGD(TAG, "Controller requested welcome");
+      this->send_welcome_response_();
       break;
     case WISAFE2_CMD_EVENT_ALARM: {
       if (len < sizeof(WiSafe2EventAlarm))
@@ -163,6 +286,7 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       const auto *pkt = reinterpret_cast<const WiSafe2DiagnosticResponse *>(data);
       ESP_LOGD(TAG, "Diagnostic response: own sid=%u battery=%u/%u rssi=%u", pkt->sid, pkt->battery1, pkt->battery2,
                pkt->rssi);
+      this->own_sid_ = pkt->sid;
       break;
     }
     case WISAFE2_CMD_DIAGNOSTIC_DETAILS_REMOTE_ID: {
@@ -171,6 +295,13 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       const auto *pkt = reinterpret_cast<const WiSafe2DiagnosticDetailsRemoteId *>(data);
       ESP_LOGD(TAG, "Remote id: sid=%u device_id=0x%06" PRIX32 " type=0x%02X model=0x%04X", pkt->sid,
                wisafe2_read_device_id(pkt->device_id), pkt->device_type, pkt->model);
+      // Response to a WISAFE2_DIAG_REMOTE_STATUS_ID query: now that the sid's stable identity is
+      // known, follow up for its current battery/RSSI/error status.
+      this->slot_answered_(pkt->sid, WISAFE2_DIAG_REMOTE_STATUS_ID);
+      if (pkt->sid < 64) {
+        this->identified_sids_ |= UINT64_C(1) << pkt->sid;
+        this->pending_state_sids_ |= UINT64_C(1) << pkt->sid;
+      }
       break;
     }
     case WISAFE2_CMD_DIAGNOSTIC_DETAILS_RESPONSE:
@@ -192,6 +323,10 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
         break;
       const auto *pkt = reinterpret_cast<const WiSafe2DiagnosticDetailsSidmap *>(data);
       ESP_LOGD(TAG, "SID map update: 0x%016" PRIX64, pkt->sidmap);
+      for (uint8_t sid = 0; sid < 64; sid++) {
+        if (((pkt->sidmap >> sid) & 1) != 0)
+          this->queue_slot_id_query_(sid);
+      }
       break;
     }
     case WISAFE2_DIAG_REMOTE_STATUS: {
@@ -200,6 +335,7 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
       const auto *pkt = reinterpret_cast<const WiSafe2DiagnosticDetailsRemoteStatus *>(data);
       ESP_LOGD(TAG, "Remote status: sid=%u device_id=0x%06" PRIX32 " battery=%u/%u rssi=%u flags=0x%02X", pkt->sid,
                wisafe2_read_device_id(pkt->device_id), pkt->battery1, pkt->battery2, pkt->rssi, pkt->flags);
+      this->slot_answered_(pkt->sid, WISAFE2_DIAG_REMOTE_STATUS_STATE);
       break;
     }
     case WISAFE2_DIAG_NEW_DEVICE: {
@@ -208,6 +344,7 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
       const auto *pkt = reinterpret_cast<const WiSafe2DiagnosticDetailsNewDevice *>(data);
       ESP_LOGI(TAG, "New device announced: sid=%u device_id=0x%06" PRIX32, pkt->sid,
                wisafe2_read_device_id(pkt->device_id));
+      this->queue_slot_id_query_(pkt->sid);
       break;
     }
     default:
@@ -216,8 +353,67 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
   }
 }
 
+void FireAngelComponent::enqueue_tx_(const uint8_t *data, size_t len) {
+  if (this->tx_count_ == this->tx_queue_.size()) {
+    ESP_LOGW(TAG, "TX queue full, dropping frame (cmd 0x%02X)", data[0]);
+    return;
+  }
+  TxFrame &frame = this->tx_queue_[(this->tx_head_ + this->tx_count_) % this->tx_queue_.size()];
+  const size_t copy_len = std::min(len, frame.data.size());
+  std::memcpy(frame.data.data(), data, copy_len);
+  frame.len = wisafe2_escape_frame(frame.data.data(), copy_len, frame.data.size());
+  frame.attempts = 0;
+  this->tx_count_++;
+}
+
+void FireAngelComponent::send_welcome_response_() {
+  WiSafe2Welcome pkt{};
+  pkt.cmd = WISAFE2_CMD_RESPONSE_WELCOME;
+  wisafe2_write_device_id(pkt.device_id, this->device_id_);
+  pkt.model = this->model_;
+  pkt.device_type = this->device_type_;
+  pkt.flags = WISAFE2_WELCOME_FLAGS;
+  pkt.firmware = WISAFE2_WELCOME_FIRMWARE;
+  pkt.stop = WISAFE2_STOP_BYTE;
+  this->enqueue_tx_(reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
+}
+
+void FireAngelComponent::send_diagnostic_request_() {
+  const uint8_t pkt[2] = {WISAFE2_CMD_DIAGNOSTIC_REQUEST, WISAFE2_STOP_BYTE};
+  this->enqueue_tx_(pkt, sizeof(pkt));
+}
+
+void FireAngelComponent::send_query_sidmap_() {
+  WiSafe2DiagnosticDetailsRequest pkt{};
+  pkt.cmd = WISAFE2_CMD_DIAGNOSTIC_DETAILS_REQUEST;
+  pkt.subtype = WISAFE2_DIAG_UPDATE_SIDMAP;
+  pkt.stop = WISAFE2_STOP_BYTE;
+  this->enqueue_tx_(reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
+}
+
+void FireAngelComponent::send_query_diagnostic_details_(uint8_t sid, uint8_t subsubtype) {
+  WiSafe2DiagnosticDetailsRequest2Arg pkt{};
+  pkt.cmd = WISAFE2_CMD_DIAGNOSTIC_DETAILS_REQUEST;
+  pkt.subtype = WISAFE2_DIAG_REMOTE_STATUS;
+  pkt.arg1 = sid;
+  pkt.arg2 = subsubtype;
+  pkt.stop = WISAFE2_STOP_BYTE;
+  this->enqueue_tx_(reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
+}
+
+void FireAngelComponent::run_discovery_(uint32_t now) {
+  this->send_diagnostic_request_();
+  this->send_query_sidmap_();
+  this->last_discovery_at_ms_ = now;
+}
+
 void FireAngelComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "FireAngel:");
+  ESP_LOGCONFIG(TAG,
+                "  Device ID: 0x%06" PRIX32 "\n"
+                "  Model: 0x%04X\n"
+                "  Device type: 0x%02X",
+                this->device_id_, this->model_, this->device_type_);
   LOG_PIN("  CS Pin: ", this->cs_pin_);
   LOG_PIN("  CLK Pin: ", this->clk_pin_);
   LOG_PIN("  MOSI Pin: ", this->mosi_pin_);

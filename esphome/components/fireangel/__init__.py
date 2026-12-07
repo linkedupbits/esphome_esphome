@@ -1,12 +1,15 @@
 from esphome import pins
 import esphome.codegen as cg
+from esphome.components.const import CONF_DEVICE_TYPE
 from esphome.components.esp32_hosted import CONF_HANDSHAKE_PIN
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CLK_PIN,
     CONF_CS_PIN,
+    CONF_DEVICE_ID,
     CONF_ID,
     CONF_MISO_PIN,
+    CONF_MODEL,
     CONF_MOSI_PIN,
 )
 from esphome.types import ConfigType
@@ -16,6 +19,20 @@ DOMAIN = "fireangel"
 
 fireangel_ns = cg.esphome_ns.namespace("fireangel")
 FireAngelComponent = fireangel_ns.class_("FireAngelComponent", cg.Component)
+
+# Mirrors the WISAFE2_DEVICE_TYPE_* constants in wisafe2_protocol.h - keep in sync with that file.
+DEVICE_TYPE_OPTIONS = {
+    "SMOKE": 0x81,
+    "HEAT": 0x82,
+    "CO": 0x41,
+}
+
+# The gateway joins the mesh as a virtual node with this identity; defaults mirror the original
+# ws2mqtt project's hardcoded placeholder (a 24-bit id that's vanishingly unlikely to collide with
+# a real device, and an ST-630-DE model/smoke device type so the controller treats it as a normal
+# detector).
+DEFAULT_DEVICE_ID = 0x317E33
+DEFAULT_MODEL = 0x047C
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -27,6 +44,13 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required(CONF_MOSI_PIN): pins.internal_gpio_input_pin_schema,
         cv.Required(CONF_MISO_PIN): pins.internal_gpio_output_pin_schema,
         cv.Required(CONF_HANDSHAKE_PIN): pins.internal_gpio_output_pin_schema,
+        cv.Optional(CONF_DEVICE_ID, default=DEFAULT_DEVICE_ID): cv.hex_int_range(
+            min=0, max=0xFFFFFF
+        ),
+        cv.Optional(CONF_MODEL, default=DEFAULT_MODEL): cv.hex_uint16_t,
+        cv.Optional(CONF_DEVICE_TYPE, default="SMOKE"): cv.enum(
+            DEVICE_TYPE_OPTIONS, upper=True
+        ),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -39,5 +63,8 @@ async def to_code(config: ConfigType) -> None:
         await cg.gpio_pin_expression(config[CONF_MOSI_PIN]),
         await cg.gpio_pin_expression(config[CONF_MISO_PIN]),
         await cg.gpio_pin_expression(config[CONF_HANDSHAKE_PIN]),
+        config[CONF_DEVICE_ID],
+        config[CONF_MODEL],
+        config[CONF_DEVICE_TYPE],
     )
     await cg.register_component(var, config)
