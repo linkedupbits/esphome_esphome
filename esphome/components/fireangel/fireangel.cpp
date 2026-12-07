@@ -196,6 +196,9 @@ void FireAngelComponent::loop() {
       now - this->slot_query_at_ms_ >= WISAFE2_SLOT_QUERY_TIMEOUT_MS) {
     ESP_LOGD(TAG, "No answer yet from slot %u after %" PRIu32 "ms, asking the next slot", this->awaiting_sid_,
              WISAFE2_SLOT_QUERY_TIMEOUT_MS);
+    uint8_t &misses = this->slot_misses_[this->awaiting_sid_];
+    if (misses < WISAFE2_SLOT_BACKOFF_MAX_SHIFT)
+      misses++;
     this->awaiting_sid_ = WISAFE2_SID_NOT_CONNECTED;
   }
   if (this->awaiting_sid_ == WISAFE2_SID_NOT_CONNECTED)
@@ -209,6 +212,8 @@ void FireAngelComponent::loop() {
 void FireAngelComponent::queue_slot_query_(uint8_t sid) {
   if (sid >= 64 || sid == this->own_sid_)
     return;
+  if ((this->discovery_pass_ & ((UINT32_C(1) << this->slot_misses_[sid]) - 1)) != 0)
+    return;
   const uint64_t bit = UINT64_C(1) << sid;
   if ((this->identified_sids_ & bit) == 0) {
     if (sid != this->awaiting_sid_ || this->awaiting_subsubtype_ != WISAFE2_DIAG_REMOTE_STATUS_ID)
@@ -220,6 +225,8 @@ void FireAngelComponent::queue_slot_query_(uint8_t sid) {
 }
 
 void FireAngelComponent::slot_answered_(uint8_t sid, uint8_t subsubtype) {
+  if (sid < 64)
+    this->slot_misses_[sid] = 0;
   if (sid == this->awaiting_sid_ && subsubtype == this->awaiting_subsubtype_)
     this->awaiting_sid_ = WISAFE2_SID_NOT_CONNECTED;
 }
@@ -372,6 +379,8 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
       const auto *pkt = reinterpret_cast<const WiSafe2DiagnosticDetailsNewDevice *>(data);
       ESP_LOGI(TAG, "New device announced: sid=%u device_id=0x%06" PRIX32, pkt->sid,
                wisafe2_read_device_id(pkt->device_id));
+      if (pkt->sid < 64)
+        this->slot_misses_[pkt->sid] = 0;
       this->queue_slot_query_(pkt->sid);
       break;
     }
@@ -446,6 +455,7 @@ void FireAngelComponent::run_discovery_(uint32_t now) {
   this->send_diagnostic_request_();
   this->send_query_sidmap_();
   this->last_discovery_at_ms_ = now;
+  this->discovery_pass_++;
 }
 
 #ifdef FIREANGEL_ALARM_COUNT
