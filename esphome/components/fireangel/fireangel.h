@@ -3,6 +3,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "wisafe2_framing.h"
+#include "wisafe2_protocol.h"
 
 #include <array>
 #include <atomic>
@@ -10,21 +11,55 @@
 
 namespace esphome::fireangel {
 
+// Bounds the TX queue: a handful of in-flight requests is always enough for this protocol's own
+// request/response cadence (discovery queries one sid at a time), so this isn't exposed as a
+// user-facing option.
+static constexpr size_t FIREANGEL_TX_QUEUE_SIZE = 8;
+
 // Received bytes the interrupt handler can hold until loop() reads them: several whole frames.
 // A power of two, so the ring index wraps with a mask.
 static constexpr size_t FIREANGEL_RX_RING_SIZE = 128;
 
+// Minimum gap between two frames sent to the controller, matching the original ws2mqtt project's
+// TX_MESSAGE_DELAY.
+static constexpr uint32_t WISAFE2_TX_PACING_MS = 500;
+
+// A frame the controller has not finished clocking out within this time is abandoned.
+static constexpr uint32_t WISAFE2_TX_TIMEOUT_MS = 500;
+
+// Times a frame is offered, WISAFE2_TX_TIMEOUT_MS apart, before it is dropped. On hardware the
+// radio module ignored the handshake for a while after a quiet spell or a slot query.
+static constexpr uint8_t WISAFE2_TX_ATTEMPTS = 10;
+
+// How long to wait for a slot's answer before asking the next slot. On hardware the radio module
+// refused frames for about 2 s after taking a slot query, and answers came 4 s to over 30 s
+// later; a late answer is still decoded, it just no longer holds up the next query.
+static constexpr uint32_t WISAFE2_SLOT_QUERY_TIMEOUT_MS = 5000;
+
+// How often the discovery sequence (own sid + sid map) reruns, to notice devices that joined the
+// mesh since the last pass, matching the original project's QUERY_NEW_DEVICES_INTERVAL.
+static constexpr uint32_t WISAFE2_DISCOVERY_INTERVAL_MS = 60000;
+
 // Hub for the WiSafe2 mesh protocol (FireAngel smoke/heat/CO alarms), talking to the radio
 // module directly over its SPI pins. The module is the SPI controller and clocks one byte per
-// chip-select window (mode 0, MSB first, about 62.5 kHz); the gateway reads the bits from pin
-// interrupts and pulses the handshake (SD_IRQ) line after each byte the way the ws2mqtt ATmega
-// does. This chunk only decodes and logs incoming frames; sending, device discovery and entities
-// land in later chunks.
+// chip-select window (mode 0, MSB first, about 62.5 kHz); the gateway reads and writes the bits
+// from pin interrupts and drives the handshake (SD_IRQ) line the way the ws2mqtt ATmega does.
+// Decodes and logs incoming frames, answers the controller's welcome handshake, and runs the
+// discovery sequence that learns which mesh slot ids (sids) are present and resolves each to its
+// stable device id.
 class FireAngelComponent final : public Component {
  public:
   FireAngelComponent(InternalGPIOPin *cs_pin, InternalGPIOPin *clk_pin, InternalGPIOPin *mosi_pin,
-                     InternalGPIOPin *miso_pin, InternalGPIOPin *handshake_pin)
-      : cs_pin_(cs_pin), clk_pin_(clk_pin), mosi_pin_(mosi_pin), miso_pin_(miso_pin), handshake_pin_(handshake_pin) {}
+                     InternalGPIOPin *miso_pin, InternalGPIOPin *handshake_pin, uint32_t device_id, uint16_t model,
+                     uint8_t device_type)
+      : cs_pin_(cs_pin),
+        clk_pin_(clk_pin),
+        mosi_pin_(mosi_pin),
+        miso_pin_(miso_pin),
+        handshake_pin_(handshake_pin),
+        device_id_(device_id),
+        model_(model),
+        device_type_(device_type) {}
 
   void setup() override;
   void loop() override;
@@ -36,35 +71,83 @@ class FireAngelComponent final : public Component {
 
   void read_rx_ring_(uint32_t now);
   void receive_byte_(uint8_t b, uint32_t now);
+  void start_tx_(uint32_t now);
+  void tx_timed_out_();
 
   void handle_frame_(uint8_t *data, size_t len);
   void dispatch_(const uint8_t *data, size_t len);
   void dispatch_diagnostic_details_(const uint8_t *data, size_t len);
+
+  void enqueue_tx_(const uint8_t *data, size_t len);
+  void send_welcome_response_();
+  void send_diagnostic_request_();
+  void send_query_sidmap_();
+  void send_query_diagnostic_details_(uint8_t sid, uint8_t subsubtype);
+  void queue_slot_id_query_(uint8_t sid);
+  void slot_answered_(uint8_t sid, uint8_t subsubtype);
+  void send_next_slot_query_(uint32_t now);
+  void run_discovery_(uint32_t now);
 
   InternalGPIOPin *cs_pin_;
   InternalGPIOPin *clk_pin_;
   InternalGPIOPin *mosi_pin_;
   InternalGPIOPin *miso_pin_;
   InternalGPIOPin *handshake_pin_;
+  const uint32_t device_id_;
+  const uint16_t model_;
+  const uint8_t device_type_;
 
   // Interrupt side. Each ring entry is the byte in the low 8 bits and the number of clock edges
   // seen for it in the high 8 bits; anything other than 8 edges means the byte is damaged.
   ISRInternalGPIOPin cs_isr_pin_;
   ISRInternalGPIOPin mosi_isr_pin_;
+  ISRInternalGPIOPin miso_isr_pin_;
   ISRInternalGPIOPin handshake_isr_pin_;
   std::array<uint16_t, FIREANGEL_RX_RING_SIZE> rx_ring_{};
   std::atomic<uint32_t> rx_head_{0};  // written only by the interrupt handler
   std::atomic<uint32_t> rx_tail_{0};  // written only by loop()
   std::atomic<uint32_t> rx_overflows_{0};
+  std::array<uint8_t, WISAFE2_MAX_FRAME_SIZE> tx_buf_{};
+  // Set by loop() once tx_buf_ holds a frame; cleared by the interrupt handler after the last
+  // byte, or by loop() on WISAFE2_TX_TIMEOUT_MS.
+  std::atomic<bool> tx_active_{false};
+  uint8_t tx_len_{0};
+  uint8_t tx_pos_{0};
+  uint8_t tx_shift_{0};
   uint8_t rx_shift_{0};
   uint8_t rx_bits_{0};
   bool selected_{false};
+  bool tx_byte_{false};  // the byte in the current chip-select window is one the gateway sends
 
   // Main loop side.
   std::array<uint8_t, WISAFE2_MAX_FRAME_SIZE> rx_frame_{};
   size_t rx_frame_len_{0};
   uint32_t last_byte_at_ms_{0};
   uint32_t rx_overflows_seen_{0};
+
+  struct TxFrame {
+    std::array<uint8_t, WISAFE2_MAX_FRAME_SIZE> data{};
+    uint8_t len{0};
+    uint8_t attempts{0};
+  };
+  std::array<TxFrame, FIREANGEL_TX_QUEUE_SIZE> tx_queue_{};
+  size_t tx_head_{0};
+  size_t tx_count_{0};
+  uint32_t last_tx_at_ms_{0};
+  uint8_t tx_attempts_{0};  // attempts made so far at the frame in tx_buf_
+
+  // One bit per sid (0-63) whose identity has arrived. Any other sid in a sid map is asked again
+  // at the next discovery, so a dropped query or a slot that was out of range is retried.
+  uint64_t identified_sids_{0};
+  // One bit per sid still to be asked for its identity, and for its status.
+  uint64_t pending_id_sids_{0};
+  uint64_t pending_state_sids_{0};
+  uint32_t last_discovery_at_ms_{0};
+  uint32_t slot_query_at_ms_{0};
+  uint8_t own_sid_{WISAFE2_SID_NOT_CONNECTED};
+  // The sid whose answer is awaited, or WISAFE2_SID_NOT_CONNECTED when no slot query is out.
+  uint8_t awaiting_sid_{WISAFE2_SID_NOT_CONNECTED};
+  uint8_t awaiting_subsubtype_{0};
 };
 
 }  // namespace esphome::fireangel
