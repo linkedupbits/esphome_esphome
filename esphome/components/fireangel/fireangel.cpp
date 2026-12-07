@@ -204,12 +204,17 @@ void FireAngelComponent::loop() {
   }
 }
 
-void FireAngelComponent::queue_slot_id_query_(uint8_t sid) {
-  if (sid >= 64 || sid == this->own_sid_ || (this->identified_sids_ & (UINT64_C(1) << sid)) != 0)
+void FireAngelComponent::queue_slot_query_(uint8_t sid) {
+  if (sid >= 64 || sid == this->own_sid_)
     return;
-  if (sid == this->awaiting_sid_ && this->awaiting_subsubtype_ == WISAFE2_DIAG_REMOTE_STATUS_ID)
-    return;
-  this->pending_id_sids_ |= UINT64_C(1) << sid;
+  const uint64_t bit = UINT64_C(1) << sid;
+  if ((this->identified_sids_ & bit) == 0) {
+    if (sid != this->awaiting_sid_ || this->awaiting_subsubtype_ != WISAFE2_DIAG_REMOTE_STATUS_ID)
+      this->pending_id_sids_ |= bit;
+  } else if ((this->status_known_sids_ & bit) == 0) {
+    if (sid != this->awaiting_sid_ || this->awaiting_subsubtype_ != WISAFE2_DIAG_REMOTE_STATUS_STATE)
+      this->pending_state_sids_ |= bit;
+  }
 }
 
 void FireAngelComponent::slot_answered_(uint8_t sid, uint8_t subsubtype) {
@@ -337,7 +342,7 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
       ESP_LOGD(TAG, "SID map update: 0x%016" PRIX64, pkt->sidmap);
       for (uint8_t sid = 0; sid < 64; sid++) {
         if (((pkt->sidmap >> sid) & 1) != 0)
-          this->queue_slot_id_query_(sid);
+          this->queue_slot_query_(sid);
       }
       break;
     }
@@ -349,6 +354,8 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
       ESP_LOGD(TAG, "Remote status: sid=%u device_id=0x%06" PRIX32 " battery=%u/%u rssi=%u flags=0x%02X", pkt->sid,
                address, pkt->battery1, pkt->battery2, pkt->rssi, pkt->flags);
       this->slot_answered_(pkt->sid, WISAFE2_DIAG_REMOTE_STATUS_STATE);
+      if (pkt->sid < 64)
+        this->status_known_sids_ |= UINT64_C(1) << pkt->sid;
 #ifdef USE_BINARY_SENSOR
       if (auto *alarm = this->find_alarm_(address)) {
         alarm->publish_reachable();
@@ -363,7 +370,7 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
       const auto *pkt = reinterpret_cast<const WiSafe2DiagnosticDetailsNewDevice *>(data);
       ESP_LOGI(TAG, "New device announced: sid=%u device_id=0x%06" PRIX32, pkt->sid,
                wisafe2_read_device_id(pkt->device_id));
-      this->queue_slot_id_query_(pkt->sid);
+      this->queue_slot_query_(pkt->sid);
       break;
     }
     default:

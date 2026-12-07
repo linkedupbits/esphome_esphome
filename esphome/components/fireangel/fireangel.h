@@ -118,7 +118,7 @@ class FireAngelComponent final : public Component {
   void send_diagnostic_request_();
   void send_query_sidmap_();
   void send_query_diagnostic_details_(uint8_t sid, uint8_t subsubtype);
-  void queue_slot_id_query_(uint8_t sid);
+  void queue_slot_query_(uint8_t sid);
   void slot_answered_(uint8_t sid, uint8_t subsubtype);
   void send_next_slot_query_(uint32_t now);
   void run_discovery_(uint32_t now);
@@ -175,9 +175,11 @@ class FireAngelComponent final : public Component {
   uint32_t last_tx_at_ms_{0};
   uint8_t tx_attempts_{0};  // attempts made so far at the frame in tx_buf_
 
-  // One bit per sid (0-63) whose identity has arrived. Any other sid in a sid map is asked again
-  // at the next discovery, so a dropped query or a slot that was out of range is retried.
+  // One bit per sid (0-63) whose identity, and whose status, has arrived. A sid in a sid map that
+  // is missing either is asked again at the next discovery, so a dropped query or a slot that was
+  // out of range is retried.
   uint64_t identified_sids_{0};
+  uint64_t status_known_sids_{0};
   // One bit per sid still to be asked for its identity, and for its status.
   uint64_t pending_id_sids_{0};
   uint64_t pending_state_sids_{0};
