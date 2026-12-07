@@ -18,7 +18,7 @@ from . import (
     DOMAIN,
     FireAngelComponent,
     fireangel_ns,
-    register_alarm,
+    request_alarm_slot,
 )
 
 DEPENDENCIES = [DOMAIN]
@@ -82,7 +82,8 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_FIREANGEL_ID])
     var = cg.new_Pvariable(config[CONF_ID], config[CONF_ADDRESS])
-    cg.add(register_alarm(hub, var))
+    request_alarm_slot(str(hub))
+    cg.add(hub.register_alarm(var))
     sensors = binary_sensor.sub_binary_sensors(config)
     await sensors(CONF_ALARM, var.set_alarm_binary_sensor)
     await sensors(CONF_BATTERY_LOW, var.set_battery_low_binary_sensor)

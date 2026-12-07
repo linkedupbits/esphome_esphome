@@ -22,7 +22,8 @@ FireAngelComponent = fireangel_ns.class_("FireAngelComponent", cg.Component)
 
 CONF_FIREANGEL_ID = "fireangel_id"
 
-register_alarm = cg.slot_list("FIREANGEL_ALARM_COUNT", "register_alarm", DOMAIN)
+# Defined only when an alarm is configured, so the hub's alarm list compiles out otherwise.
+request_alarm_slot = cg.slot_counter("FIREANGEL_ALARM_COUNT")
 
 # Mirrors the WISAFE2_DEVICE_TYPE_* constants in wisafe2_protocol.h - keep in sync with that file.
 DEVICE_TYPE_OPTIONS = {

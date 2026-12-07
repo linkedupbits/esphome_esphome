@@ -2,8 +2,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
-#include "esphome/core/helpers.h"
-#ifdef USE_BINARY_SENSOR
+#ifdef FIREANGEL_ALARM_COUNT
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
 #include "wisafe2_framing.h"
@@ -44,7 +43,7 @@ static constexpr uint32_t WISAFE2_SLOT_QUERY_TIMEOUT_MS = 5000;
 // mesh since the last pass, matching the original project's QUERY_NEW_DEVICES_INTERVAL.
 static constexpr uint32_t WISAFE2_DISCOVERY_INTERVAL_MS = 60000;
 
-#ifdef USE_BINARY_SENSOR
+#ifdef FIREANGEL_ALARM_COUNT
 // One alarm on the WiSafe2 network, listed in the configuration by its device id.
 class FireAngelAlarm final {
  public:
@@ -96,8 +95,8 @@ class FireAngelComponent final : public Component {
   // Makes every alarm on the network run its test, as pressing a test button does.
   void test_all();
 
-#ifdef USE_BINARY_SENSOR
-  SLOT_LIST(FireAngelAlarm, alarms_, register_alarm, FIREANGEL_ALARM_COUNT)
+#ifdef FIREANGEL_ALARM_COUNT
+  void register_alarm(FireAngelAlarm *alarm) { this->alarms_.push_back(alarm); }
 #endif
 
  protected:
@@ -122,7 +121,7 @@ class FireAngelComponent final : public Component {
   void slot_answered_(uint8_t sid, uint8_t subsubtype);
   void send_next_slot_query_(uint32_t now);
   void run_discovery_(uint32_t now);
-#ifdef USE_BINARY_SENSOR
+#ifdef FIREANGEL_ALARM_COUNT
   FireAngelAlarm *find_alarm_(uint32_t address);
 #endif
   void found_device_(uint32_t address, uint8_t sid, uint8_t device_type, uint16_t model);
@@ -187,6 +186,9 @@ class FireAngelComponent final : public Component {
   // The sid whose answer is awaited, or WISAFE2_SID_NOT_CONNECTED when no slot query is out.
   uint8_t awaiting_sid_{WISAFE2_SID_NOT_CONNECTED};
   uint8_t awaiting_subsubtype_{0};
+#ifdef FIREANGEL_ALARM_COUNT
+  StaticVector<FireAngelAlarm *, FIREANGEL_ALARM_COUNT> alarms_;
+#endif
 };
 
 }  // namespace esphome::fireangel

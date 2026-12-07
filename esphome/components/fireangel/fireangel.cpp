@@ -25,8 +25,10 @@ void FireAngelComponent::setup() {
   this->cs_pin_->setup();
   this->clk_pin_->setup();
   this->mosi_pin_->setup();
-  setup_output_pin(this->miso_pin_, false);
-  setup_output_pin(this->handshake_pin_, false);
+  this->miso_pin_->setup();
+  this->miso_pin_->digital_write(false);
+  this->handshake_pin_->setup();
+  this->handshake_pin_->digital_write(false);
   this->cs_isr_pin_ = this->cs_pin_->to_isr();
   this->mosi_isr_pin_ = this->mosi_pin_->to_isr();
   this->miso_isr_pin_ = this->miso_pin_->to_isr();
@@ -256,7 +258,7 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       const auto *pkt = reinterpret_cast<const WiSafe2EventAlarm *>(data);
       const uint32_t address = wisafe2_read_device_id(pkt->device_id);
       ESP_LOGI(TAG, "Alarm event from device 0x%06" PRIX32 " (type 0x%02X)", address, pkt->device_type);
-#ifdef USE_BINARY_SENSOR
+#ifdef FIREANGEL_ALARM_COUNT
       if (auto *alarm = this->find_alarm_(address))
         alarm->publish_alarm(true);
 #endif
@@ -268,7 +270,7 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       const auto *pkt = reinterpret_cast<const WiSafe2EventAlarmOff *>(data);
       const uint32_t address = wisafe2_read_device_id(pkt->device_id);
       ESP_LOGI(TAG, "Alarm off event from device 0x%06" PRIX32, address);
-#ifdef USE_BINARY_SENSOR
+#ifdef FIREANGEL_ALARM_COUNT
       if (auto *alarm = this->find_alarm_(address))
         alarm->publish_alarm(false);
 #endif
@@ -287,7 +289,7 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       const auto *pkt = reinterpret_cast<const WiSafe2Error *>(data);
       const uint32_t address = wisafe2_read_device_id(pkt->device_id);
       ESP_LOGD(TAG, "Error/state from device 0x%06" PRIX32 ": flags=0x%02X", address, pkt->error_flags);
-#ifdef USE_BINARY_SENSOR
+#ifdef FIREANGEL_ALARM_COUNT
       if (auto *alarm = this->find_alarm_(address))
         alarm->publish_flags(pkt->error_flags);
 #endif
@@ -349,7 +351,7 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
       ESP_LOGD(TAG, "Remote status: sid=%u device_id=0x%06" PRIX32 " battery=%u/%u rssi=%u flags=0x%02X", pkt->sid,
                address, pkt->battery1, pkt->battery2, pkt->rssi, pkt->flags);
       this->slot_answered_(pkt->sid, WISAFE2_DIAG_REMOTE_STATUS_STATE);
-#ifdef USE_BINARY_SENSOR
+#ifdef FIREANGEL_ALARM_COUNT
       if (auto *alarm = this->find_alarm_(address)) {
         alarm->publish_reachable();
         alarm->publish_flags(pkt->flags);
@@ -439,7 +441,7 @@ void FireAngelComponent::run_discovery_(uint32_t now) {
   this->last_discovery_at_ms_ = now;
 }
 
-#ifdef USE_BINARY_SENSOR
+#ifdef FIREANGEL_ALARM_COUNT
 // Assumes the status answer's flags use the error frame's bits; every alarm seen so far sent 0.
 void FireAngelAlarm::publish_flags(uint8_t flags) {
   PUBLISH_STATE(this->battery_low_binary_sensor_, (flags & WISAFE2_ERROR_FLAG_SENSOR_BATTERY) != 0);
@@ -463,7 +465,7 @@ FireAngelAlarm *FireAngelComponent::find_alarm_(uint32_t address) {
 #endif
 
 void FireAngelComponent::found_device_(uint32_t address, uint8_t sid, uint8_t device_type, uint16_t model) {
-#ifdef USE_BINARY_SENSOR
+#ifdef FIREANGEL_ALARM_COUNT
   if (this->find_alarm_(address) != nullptr) {
     ESP_LOGD(TAG, "Found alarm 0x%06" PRIX32 " at sid %u (type 0x%02X, model 0x%04X)", address, sid, device_type,
              model);
@@ -488,7 +490,7 @@ void FireAngelComponent::dump_config() {
   LOG_PIN("  MOSI Pin: ", this->mosi_pin_);
   LOG_PIN("  MISO Pin: ", this->miso_pin_);
   LOG_PIN("  Handshake Pin: ", this->handshake_pin_);
-#ifdef USE_BINARY_SENSOR
+#ifdef FIREANGEL_ALARM_COUNT
   for (auto *alarm : this->alarms_) {
     ESP_LOGCONFIG(TAG, "  Alarm: 0x%06" PRIX32, alarm->get_address());
   }
