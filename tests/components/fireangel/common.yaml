@@ -6,3 +6,9 @@ fireangel:
   miso_pin: ${miso_pin}
   handshake_pin: ${handshake_pin}
   device_type: HEAT
+
+button:
+  - platform: template
+    name: Test all alarms
+    on_press:
+      - fireangel.test_all: wisafe2_gateway

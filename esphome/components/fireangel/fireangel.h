@@ -65,6 +65,9 @@ class FireAngelComponent final : public Component {
   void loop() override;
   void dump_config() override;
 
+  // Makes every alarm on the network run its test, as pressing a test button does.
+  void test_all();
+
  protected:
   static void cs_isr_(FireAngelComponent *self);
   static void clk_isr_(FireAngelComponent *self);
