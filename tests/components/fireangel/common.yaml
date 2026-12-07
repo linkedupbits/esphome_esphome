@@ -12,3 +12,34 @@ button:
     name: Test all alarms
     on_press:
       - fireangel.test_all: wisafe2_gateway
+
+esphome:
+  devices:
+    - id: smoke_hall
+      name: Hall smoke alarm
+      relation: via
+
+binary_sensor:
+  - platform: fireangel
+    address: 0x3D579E
+    alarm:
+      name: Smoke
+      device_class: smoke
+      device_id: smoke_hall
+    battery_low:
+      name: Battery low
+      device_id: smoke_hall
+    radio_module_battery_low:
+      name: Radio module battery low
+      device_id: smoke_hall
+    docked:
+      name: Docked
+      device_id: smoke_hall
+    fault:
+      name: Fault
+      device_id: smoke_hall
+  - platform: fireangel
+    address: 0x01CA25
+    alarm:
+      name: Carbon monoxide
+      device_class: carbon_monoxide
