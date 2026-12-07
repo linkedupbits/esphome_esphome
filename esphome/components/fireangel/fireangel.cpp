@@ -254,15 +254,24 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       if (len < sizeof(WiSafe2EventAlarm))
         break;
       const auto *pkt = reinterpret_cast<const WiSafe2EventAlarm *>(data);
-      ESP_LOGI(TAG, "Alarm event from device 0x%06" PRIX32 " (type 0x%02X)", wisafe2_read_device_id(pkt->device_id),
-               pkt->device_type);
+      const uint32_t address = wisafe2_read_device_id(pkt->device_id);
+      ESP_LOGI(TAG, "Alarm event from device 0x%06" PRIX32 " (type 0x%02X)", address, pkt->device_type);
+#ifdef USE_BINARY_SENSOR
+      if (auto *alarm = this->find_alarm_(address))
+        alarm->publish_alarm(true);
+#endif
       break;
     }
     case WISAFE2_CMD_EVENT_ALARM_OFF: {
       if (len < sizeof(WiSafe2EventAlarmOff))
         break;
       const auto *pkt = reinterpret_cast<const WiSafe2EventAlarmOff *>(data);
-      ESP_LOGI(TAG, "Alarm off event from device 0x%06" PRIX32, wisafe2_read_device_id(pkt->device_id));
+      const uint32_t address = wisafe2_read_device_id(pkt->device_id);
+      ESP_LOGI(TAG, "Alarm off event from device 0x%06" PRIX32, address);
+#ifdef USE_BINARY_SENSOR
+      if (auto *alarm = this->find_alarm_(address))
+        alarm->publish_alarm(false);
+#endif
       break;
     }
     case WISAFE2_CMD_EVENT_BUTTON: {
@@ -276,8 +285,12 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       if (len < sizeof(WiSafe2Error))
         break;
       const auto *pkt = reinterpret_cast<const WiSafe2Error *>(data);
-      ESP_LOGD(TAG, "Error/state from device 0x%06" PRIX32 ": flags=0x%02X", wisafe2_read_device_id(pkt->device_id),
-               pkt->error_flags);
+      const uint32_t address = wisafe2_read_device_id(pkt->device_id);
+      ESP_LOGD(TAG, "Error/state from device 0x%06" PRIX32 ": flags=0x%02X", address, pkt->error_flags);
+#ifdef USE_BINARY_SENSOR
+      if (auto *alarm = this->find_alarm_(address))
+        alarm->publish_flags(pkt->error_flags);
+#endif
       break;
     }
     case WISAFE2_CMD_DIAGNOSTIC_RESPONSE: {
@@ -293,8 +306,7 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       if (len < sizeof(WiSafe2DiagnosticDetailsRemoteId))
         break;
       const auto *pkt = reinterpret_cast<const WiSafe2DiagnosticDetailsRemoteId *>(data);
-      ESP_LOGD(TAG, "Remote id: sid=%u device_id=0x%06" PRIX32 " type=0x%02X model=0x%04X", pkt->sid,
-               wisafe2_read_device_id(pkt->device_id), pkt->device_type, pkt->model);
+      this->found_device_(wisafe2_read_device_id(pkt->device_id), pkt->sid, pkt->device_type, pkt->model);
       // Response to a WISAFE2_DIAG_REMOTE_STATUS_ID query: now that the sid's stable identity is
       // known, follow up for its current battery/RSSI/error status.
       this->slot_answered_(pkt->sid, WISAFE2_DIAG_REMOTE_STATUS_ID);
@@ -333,9 +345,16 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
       if (len < sizeof(WiSafe2DiagnosticDetailsRemoteStatus))
         break;
       const auto *pkt = reinterpret_cast<const WiSafe2DiagnosticDetailsRemoteStatus *>(data);
+      const uint32_t address = wisafe2_read_device_id(pkt->device_id);
       ESP_LOGD(TAG, "Remote status: sid=%u device_id=0x%06" PRIX32 " battery=%u/%u rssi=%u flags=0x%02X", pkt->sid,
-               wisafe2_read_device_id(pkt->device_id), pkt->battery1, pkt->battery2, pkt->rssi, pkt->flags);
+               address, pkt->battery1, pkt->battery2, pkt->rssi, pkt->flags);
       this->slot_answered_(pkt->sid, WISAFE2_DIAG_REMOTE_STATUS_STATE);
+#ifdef USE_BINARY_SENSOR
+      if (auto *alarm = this->find_alarm_(address)) {
+        alarm->publish_reachable();
+        alarm->publish_flags(pkt->flags);
+      }
+#endif
       break;
     }
     case WISAFE2_DIAG_NEW_DEVICE: {
@@ -420,6 +439,43 @@ void FireAngelComponent::run_discovery_(uint32_t now) {
   this->last_discovery_at_ms_ = now;
 }
 
+#ifdef USE_BINARY_SENSOR
+// Assumes the status answer's flags use the error frame's bits; every alarm seen so far sent 0.
+void FireAngelAlarm::publish_flags(uint8_t flags) {
+  PUBLISH_STATE(this->battery_low_binary_sensor_, (flags & WISAFE2_ERROR_FLAG_SENSOR_BATTERY) != 0);
+  PUBLISH_STATE(this->radio_module_battery_low_binary_sensor_, (flags & WISAFE2_ERROR_FLAG_RADIO_MODULE_BATTERY) != 0);
+  PUBLISH_STATE(this->docked_binary_sensor_, (flags & WISAFE2_ERROR_FLAG_DOCKED) != 0);
+  PUBLISH_STATE(this->fault_binary_sensor_, (flags & WISAFE2_ERROR_FLAG_GENERIC) != 0);
+}
+
+void FireAngelAlarm::publish_reachable() {
+  if (this->alarm_binary_sensor_ != nullptr && !this->alarm_binary_sensor_->has_state())
+    this->alarm_binary_sensor_->publish_state(false);
+}
+
+FireAngelAlarm *FireAngelComponent::find_alarm_(uint32_t address) {
+  for (auto *alarm : this->alarms_) {
+    if (alarm->get_address() == address)
+      return alarm;
+  }
+  return nullptr;
+}
+#endif
+
+void FireAngelComponent::found_device_(uint32_t address, uint8_t sid, uint8_t device_type, uint16_t model) {
+#ifdef USE_BINARY_SENSOR
+  if (this->find_alarm_(address) != nullptr) {
+    ESP_LOGD(TAG, "Found alarm 0x%06" PRIX32 " at sid %u (type 0x%02X, model 0x%04X)", address, sid, device_type,
+             model);
+    return;
+  }
+#endif
+  ESP_LOGW(TAG,
+           "Found alarm 0x%06" PRIX32 " at sid %u (type 0x%02X, model 0x%04X) that the configuration does not list; "
+           "add a fireangel binary_sensor with address: 0x%06" PRIX32,
+           address, sid, device_type, model, address);
+}
+
 void FireAngelComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "FireAngel:");
   ESP_LOGCONFIG(TAG,
@@ -432,6 +488,11 @@ void FireAngelComponent::dump_config() {
   LOG_PIN("  MOSI Pin: ", this->mosi_pin_);
   LOG_PIN("  MISO Pin: ", this->miso_pin_);
   LOG_PIN("  Handshake Pin: ", this->handshake_pin_);
+#ifdef USE_BINARY_SENSOR
+  for (auto *alarm : this->alarms_) {
+    ESP_LOGCONFIG(TAG, "  Alarm: 0x%06" PRIX32, alarm->get_address());
+  }
+#endif
 }
 
 }  // namespace esphome::fireangel

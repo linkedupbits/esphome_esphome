@@ -2,6 +2,10 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
+#ifdef USE_BINARY_SENSOR
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#endif
 #include "wisafe2_framing.h"
 #include "wisafe2_protocol.h"
 
@@ -40,6 +44,30 @@ static constexpr uint32_t WISAFE2_SLOT_QUERY_TIMEOUT_MS = 5000;
 // mesh since the last pass, matching the original project's QUERY_NEW_DEVICES_INTERVAL.
 static constexpr uint32_t WISAFE2_DISCOVERY_INTERVAL_MS = 60000;
 
+#ifdef USE_BINARY_SENSOR
+// One alarm on the WiSafe2 network, listed in the configuration by its device id.
+class FireAngelAlarm final {
+ public:
+  explicit FireAngelAlarm(uint32_t address) : address_(address) {}
+  uint32_t get_address() const { return this->address_; }
+
+  void publish_alarm(bool state) { PUBLISH_STATE(this->alarm_binary_sensor_, state); }
+  // An alarm reports no ongoing alarm when asked for its status, so one that answers is assumed
+  // quiet until it sends an alarm event, as ws2mqtt does.
+  void publish_reachable();
+  void publish_flags(uint8_t flags);
+
+  SUB_BINARY_SENSOR(alarm)
+  SUB_BINARY_SENSOR(battery_low)
+  SUB_BINARY_SENSOR(radio_module_battery_low)
+  SUB_BINARY_SENSOR(docked)
+  SUB_BINARY_SENSOR(fault)
+
+ protected:
+  const uint32_t address_;
+};
+#endif
+
 // Hub for the WiSafe2 mesh protocol (FireAngel smoke/heat/CO alarms), talking to the radio
 // module directly over its SPI pins. The module is the SPI controller and clocks one byte per
 // chip-select window (mode 0, MSB first, about 62.5 kHz); the gateway reads and writes the bits
@@ -68,6 +96,10 @@ class FireAngelComponent final : public Component {
   // Makes every alarm on the network run its test, as pressing a test button does.
   void test_all();
 
+#ifdef USE_BINARY_SENSOR
+  SLOT_LIST(FireAngelAlarm, alarms_, register_alarm, FIREANGEL_ALARM_COUNT)
+#endif
+
  protected:
   static void cs_isr_(FireAngelComponent *self);
   static void clk_isr_(FireAngelComponent *self);
@@ -90,6 +122,10 @@ class FireAngelComponent final : public Component {
   void slot_answered_(uint8_t sid, uint8_t subsubtype);
   void send_next_slot_query_(uint32_t now);
   void run_discovery_(uint32_t now);
+#ifdef USE_BINARY_SENSOR
+  FireAngelAlarm *find_alarm_(uint32_t address);
+#endif
+  void found_device_(uint32_t address, uint8_t sid, uint8_t device_type, uint16_t model);
 
   InternalGPIOPin *cs_pin_;
   InternalGPIOPin *clk_pin_;

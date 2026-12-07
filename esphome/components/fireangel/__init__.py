@@ -20,6 +20,10 @@ DOMAIN = "fireangel"
 fireangel_ns = cg.esphome_ns.namespace("fireangel")
 FireAngelComponent = fireangel_ns.class_("FireAngelComponent", cg.Component)
 
+CONF_FIREANGEL_ID = "fireangel_id"
+
+register_alarm = cg.slot_list("FIREANGEL_ALARM_COUNT", "register_alarm", DOMAIN)
+
 # Mirrors the WISAFE2_DEVICE_TYPE_* constants in wisafe2_protocol.h - keep in sync with that file.
 DEVICE_TYPE_OPTIONS = {
     "SMOKE": 0x81,
