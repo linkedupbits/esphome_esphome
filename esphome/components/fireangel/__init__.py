@@ -1,4 +1,4 @@
-from esphome import pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components.const import CONF_DEVICE_TYPE
 from esphome.components.esp32_hosted import CONF_HANDSHAKE_PIN
@@ -68,3 +68,10 @@ async def to_code(config: ConfigType) -> None:
         config[CONF_DEVICE_TYPE],
     )
     await cg.register_component(var, config)
+
+
+automation.register_apply_action(
+    "fireangel.test_all",
+    automation.maybe_simple_id({cv.GenerateID(): cv.use_id(FireAngelComponent)}),
+    automation.ApplyCall("test_all()"),
+)

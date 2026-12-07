@@ -378,6 +378,19 @@ void FireAngelComponent::send_welcome_response_() {
   this->enqueue_tx_(reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
 }
 
+void FireAngelComponent::test_all() {
+  // Same frame as ws2mqtt's sendTestButtonMsg(); the unknown byte and model are its values.
+  WiSafe2EventButtonOut pkt{};
+  pkt.cmd = WISAFE2_CMD_EVENT_BUTTON;
+  wisafe2_write_device_id(pkt.device_id, this->device_id_);
+  pkt.device_type = WISAFE2_DEVICE_TYPE_ALL;
+  pkt.unknown = 0x01;
+  pkt.model = WISAFE2_MODEL_ST630DE;
+  pkt.stop = WISAFE2_STOP_BYTE;
+  ESP_LOGI(TAG, "Sending test to all alarms");
+  this->enqueue_tx_(reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
+}
+
 void FireAngelComponent::send_diagnostic_request_() {
   const uint8_t pkt[2] = {WISAFE2_CMD_DIAGNOSTIC_REQUEST, WISAFE2_STOP_BYTE};
   this->enqueue_tx_(pkt, sizeof(pkt));
