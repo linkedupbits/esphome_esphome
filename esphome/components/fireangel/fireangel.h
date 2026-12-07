@@ -44,6 +44,11 @@ static constexpr uint32_t WISAFE2_SLOT_QUERY_TIMEOUT_MS = 5000;
 // mesh since the last pass, matching the original project's QUERY_NEW_DEVICES_INTERVAL.
 static constexpr uint32_t WISAFE2_DISCOVERY_INTERVAL_MS = 60000;
 
+// A slot that has missed n answers in a row is asked only on every 2^n-th discovery pass, at
+// most every 2^5 = 32 passes (about half an hour), so a slot that never answers (an alarm out of
+// range, or a mesh member that does not take queries) costs little radio time.
+static constexpr uint8_t WISAFE2_SLOT_BACKOFF_MAX_SHIFT = 5;
+
 #ifdef USE_BINARY_SENSOR
 // One alarm on the WiSafe2 network, listed in the configuration by its device id.
 class FireAngelAlarm final {
@@ -180,6 +185,9 @@ class FireAngelComponent final : public Component {
   // out of range is retried.
   uint64_t identified_sids_{0};
   uint64_t status_known_sids_{0};
+  // Unanswered queries in a row, per sid, capped at WISAFE2_SLOT_BACKOFF_MAX_SHIFT.
+  std::array<uint8_t, 64> slot_misses_{};
+  uint32_t discovery_pass_{0};
   // One bit per sid still to be asked for its identity, and for its status.
   uint64_t pending_id_sids_{0};
   uint64_t pending_state_sids_{0};
