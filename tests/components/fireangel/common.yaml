@@ -13,6 +13,9 @@ button:
     on_press:
       - fireangel.test_all: wisafe2_gateway
       - fireangel.silence: wisafe2_gateway
+      - fireangel.start_alarm:
+          id: wisafe2_gateway
+          type: co
   - platform: fireangel
     silence:
       name: Silence alarms
