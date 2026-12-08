@@ -288,6 +288,18 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
 #endif
       break;
     }
+    case WISAFE2_CMD_ACK:
+      ESP_LOGV(TAG, "Radio module acknowledged a command");
+      break;
+    case WISAFE2_CMD_SILENCE: {
+      if (len < sizeof(WiSafe2Silence))
+        break;
+      const auto *pkt = reinterpret_cast<const WiSafe2Silence *>(data);
+      const uint32_t address = wisafe2_read_device_id(pkt->device_id);
+      ESP_LOGI(TAG, "Alarms silenced by device 0x%06" PRIX32 " (group 0x%02X)", address, pkt->group);
+      this->heard_from_(address);
+      break;
+    }
     case WISAFE2_CMD_EVENT_BUTTON: {
       if (len < sizeof(WiSafe2EventButtonIn))
         break;
@@ -429,6 +441,23 @@ void FireAngelComponent::test_all() {
   pkt.model = WISAFE2_MODEL_ST630DE;
   pkt.stop = WISAFE2_STOP_BYTE;
   ESP_LOGI(TAG, "Sending test to all alarms");
+  this->enqueue_tx_(reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
+}
+
+void FireAngelComponent::silence() {
+  ESP_LOGI(TAG, "Silencing all alarms");
+  this->send_silence_(WISAFE2_SILENCE_GROUP_SMOKE);
+  this->send_silence_(WISAFE2_SILENCE_GROUP_CO);
+}
+
+void FireAngelComponent::send_silence_(uint8_t group) {
+  // Same frame as the C19HOP bridge's silence commands; the unknown byte is its value.
+  WiSafe2Silence pkt{};
+  pkt.cmd = WISAFE2_CMD_SILENCE;
+  wisafe2_write_device_id(pkt.device_id, this->device_id_);
+  pkt.group = group;
+  pkt.unknown = 0x01;
+  pkt.stop = WISAFE2_STOP_BYTE;
   this->enqueue_tx_(reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
 }
 
