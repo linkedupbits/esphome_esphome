@@ -290,6 +290,18 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
 #endif
       break;
     }
+    case WISAFE2_CMD_ACK:
+      ESP_LOGV(TAG, "Radio module acknowledged a command");
+      break;
+    case WISAFE2_CMD_SILENCE: {
+      if (len < sizeof(WiSafe2Silence))
+        break;
+      const auto *pkt = reinterpret_cast<const WiSafe2Silence *>(data);
+      const uint32_t address = wisafe2_read_device_id(pkt->device_id);
+      ESP_LOGI(TAG, "Alarms silenced by device 0x%06" PRIX32 " (group 0x%02X)", address, pkt->group);
+      this->heard_from_(address);
+      break;
+    }
     case WISAFE2_CMD_EVENT_BUTTON: {
       if (len < sizeof(WiSafe2EventButtonIn))
         break;
@@ -313,6 +325,13 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       break;
     }
     case WISAFE2_CMD_DIAGNOSTIC_RESPONSE: {
+      if (!this->diagnostic_requested_) {
+        // Not an answer to the gateway, so its sid may not be the gateway's own; logged to learn what it means.
+        char hex[WISAFE2_MAX_FRAME_SIZE * 2 + 1];
+        ESP_LOGI(TAG, "Unrequested diagnostic response (%zu bytes): %s", len, format_hex_to(hex, data, len));
+        break;
+      }
+      this->diagnostic_requested_ = false;
       if (len < sizeof(WiSafe2DiagnosticResponse))
         break;
       const auto *pkt = reinterpret_cast<const WiSafe2DiagnosticResponse *>(data);
@@ -422,7 +441,8 @@ void FireAngelComponent::send_welcome_response_() {
 }
 
 void FireAngelComponent::test_all() {
-  // Same frame as ws2mqtt's sendTestButtonMsg(); the unknown byte and model are its values.
+  // Same frame as ws2mqtt's sendTestButtonMsg(); the unknown byte and model are its values. The
+  // device type is the sender's, not a target: on hardware, a heat type still tested every alarm.
   WiSafe2EventButtonOut pkt{};
   pkt.cmd = WISAFE2_CMD_EVENT_BUTTON;
   wisafe2_write_device_id(pkt.device_id, this->device_id_);
@@ -434,9 +454,38 @@ void FireAngelComponent::test_all() {
   this->enqueue_tx_(reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
 }
 
+void FireAngelComponent::start_alarm(uint8_t device_type) {
+  WiSafe2EventAlarmOut pkt{};
+  pkt.cmd = WISAFE2_CMD_EVENT_ALARM;
+  wisafe2_write_device_id(pkt.device_id, this->device_id_);
+  pkt.device_type = device_type;
+  pkt.unknown = 0x00;
+  pkt.stop = WISAFE2_STOP_BYTE;
+  ESP_LOGW(TAG, "Starting a real alarm on all alarms, reported by device type 0x%02X", device_type);
+  this->enqueue_tx_(reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
+}
+
+void FireAngelComponent::silence() {
+  ESP_LOGI(TAG, "Silencing all alarms");
+  this->send_silence_(WISAFE2_SILENCE_GROUP_SMOKE);
+  this->send_silence_(WISAFE2_SILENCE_GROUP_CO);
+}
+
+void FireAngelComponent::send_silence_(uint8_t group) {
+  // Same frame as the C19HOP bridge's silence commands; the unknown byte is its value.
+  WiSafe2Silence pkt{};
+  pkt.cmd = WISAFE2_CMD_SILENCE;
+  wisafe2_write_device_id(pkt.device_id, this->device_id_);
+  pkt.group = group;
+  pkt.unknown = 0x01;
+  pkt.stop = WISAFE2_STOP_BYTE;
+  this->enqueue_tx_(reinterpret_cast<const uint8_t *>(&pkt), sizeof(pkt));
+}
+
 void FireAngelComponent::send_diagnostic_request_() {
   const uint8_t pkt[2] = {WISAFE2_CMD_DIAGNOSTIC_REQUEST, WISAFE2_STOP_BYTE};
   this->enqueue_tx_(pkt, sizeof(pkt));
+  this->diagnostic_requested_ = true;
 }
 
 void FireAngelComponent::send_query_sidmap_() {

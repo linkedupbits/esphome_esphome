@@ -15,6 +15,7 @@ from esphome.const import (
     CONF_MISO_PIN,
     CONF_MODEL,
     CONF_MOSI_PIN,
+    CONF_TYPE,
 )
 from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObj
@@ -133,8 +134,29 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_component(var, config)
 
 
+_HUB_ACTION_SCHEMA = automation.maybe_simple_id(
+    {cv.GenerateID(): cv.use_id(FireAngelComponent)}
+)
+
+# The device type a started alarm is reported from (WISAFE2_DEVICE_TYPE_* in wisafe2_protocol.h);
+# it does not limit which alarms sound.
+ALARM_TYPES = {"smoke": 0x81, "heat": 0x82, "co": 0x41}
+
 automation.register_apply_action(
-    "fireangel.test_all",
-    automation.maybe_simple_id({cv.GenerateID(): cv.use_id(FireAngelComponent)}),
-    automation.ApplyCall("test_all()"),
+    "fireangel.test_all", _HUB_ACTION_SCHEMA, automation.ApplyCall("test_all()")
+)
+automation.register_apply_action(
+    "fireangel.silence", _HUB_ACTION_SCHEMA, automation.ApplyCall("silence()")
+)
+# Makes every alarm sound as if a device of that type had detected a fire or CO, until silenced.
+# During the alarms' hush period it is held and sounds when that ends.
+automation.register_apply_action(
+    "fireangel.start_alarm",
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.use_id(FireAngelComponent),
+            cv.Required(CONF_TYPE): cv.enum(ALARM_TYPES, lower=True),
+        }
+    ),
+    automation.ApplyCall("start_alarm({})", ((CONF_TYPE, cg.uint8),)),
 )

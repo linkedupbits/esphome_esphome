@@ -33,8 +33,13 @@ static constexpr uint16_t WISAFE2_MODEL_FP2620W2 = 0x08ED;
 // raw bytes read off the wire, and several are legitimately reused between an incoming event and
 // an outgoing request of the same shape (SPI_TX_EVENT_BUTTON reuses SPI_RX_EVENT_BUTTON's value).
 static constexpr uint8_t WISAFE2_CMD_REQUEST_WELCOME = 0x41;
+// The radio module's reply after it takes a command from the gateway.
+static constexpr uint8_t WISAFE2_CMD_ACK = 0x46;
 static constexpr uint8_t WISAFE2_CMD_EVENT_ALARM = 0x50;
 static constexpr uint8_t WISAFE2_CMD_EVENT_ALARM_OFF = 0x51;
+// Silences sounding alarms; also received when an alarm on the network is silenced. From the
+// C19HOP WiSafe2-to-HomeAssistant-Bridge project.
+static constexpr uint8_t WISAFE2_CMD_SILENCE = 0x61;
 static constexpr uint8_t WISAFE2_CMD_EVENT_BUTTON = 0x70;
 static constexpr uint8_t WISAFE2_CMD_ERROR = 0x71;
 static constexpr uint8_t WISAFE2_CMD_RESPONSE_WELCOME = 0x91;
@@ -43,6 +48,11 @@ static constexpr uint8_t WISAFE2_CMD_DIAGNOSTIC_REQUEST = 0xD1;
 static constexpr uint8_t WISAFE2_CMD_DIAGNOSTIC_RESPONSE = 0xD2;
 static constexpr uint8_t WISAFE2_CMD_DIAGNOSTIC_DETAILS_REQUEST = 0xD3;
 static constexpr uint8_t WISAFE2_CMD_DIAGNOSTIC_DETAILS_RESPONSE = 0xD4;
+
+// Alarm groups a WISAFE2_CMD_SILENCE frame silences: the smoke group (smoke and heat alarms) or
+// the CO group.
+static constexpr uint8_t WISAFE2_SILENCE_GROUP_SMOKE = 0x80;
+static constexpr uint8_t WISAFE2_SILENCE_GROUP_CO = 0x40;
 
 // Error flags carried by WISAFE2_CMD_ERROR.
 static constexpr uint8_t WISAFE2_ERROR_FLAG_GENERIC = 0x02;
@@ -107,6 +117,16 @@ struct WiSafe2EventButtonIn {
   uint8_t stop;
 } __attribute__((packed));
 
+// Outgoing: start a real alarm on every device of one type (cmd == WISAFE2_CMD_EVENT_ALARM), as
+// the C19HOP WiSafe2-to-HomeAssistant-Bridge project's emergency commands do.
+struct WiSafe2EventAlarmOut {
+  uint8_t cmd;
+  uint8_t device_id[3];
+  uint8_t device_type;
+  uint8_t unknown;
+  uint8_t stop;
+} __attribute__((packed));
+
 // Outgoing: request every device to run its test button event (same cmd value as above, shorter
 // payload - the radio module fans this out to the mesh rather than a real device sending it).
 struct WiSafe2EventButtonOut {
@@ -115,6 +135,15 @@ struct WiSafe2EventButtonOut {
   uint8_t device_type;
   uint8_t unknown;
   uint16_t model;
+  uint8_t stop;
+} __attribute__((packed));
+
+// Outgoing and incoming: silence the alarms of one group (cmd == WISAFE2_CMD_SILENCE).
+struct WiSafe2Silence {
+  uint8_t cmd;
+  uint8_t device_id[3];
+  uint8_t group;
+  uint8_t unknown;
   uint8_t stop;
 } __attribute__((packed));
 

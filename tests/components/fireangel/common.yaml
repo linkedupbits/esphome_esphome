@@ -12,6 +12,21 @@ button:
     name: Test all alarms
     on_press:
       - fireangel.test_all: wisafe2_gateway
+      - fireangel.silence: wisafe2_gateway
+      - fireangel.start_alarm:
+          id: wisafe2_gateway
+          type: co
+  - platform: fireangel
+    silence:
+      name: Silence alarms
+    test_all:
+      name: Test alarms
+    start_smoke_alarm:
+      name: Start smoke alarm
+    start_heat_alarm:
+      name: Start heat alarm
+    start_co_alarm:
+      name: Start CO alarm
 
 esphome:
   devices:
