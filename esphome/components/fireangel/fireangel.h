@@ -113,7 +113,9 @@ class FireAngelComponent final : public Component {
   void test_all();
   // Starts a real alarm on every device on the network, reported as coming from a device of this
   // type (WISAFE2_DEVICE_TYPE_SMOKE, _HEAT or _CO) that detected a fire or CO. Like a test, it
-  // reaches every alarm whatever the type. It sounds until silenced.
+  // reaches every alarm whatever the type. It sounds until silenced. Sent during the alarms' hush
+  // period, it is held and sounds when that ends, minutes later; on hardware a silence sent in
+  // the meantime did not cancel it.
   void start_alarm(uint8_t device_type);
   // Silences every sounding alarm on the network, smoke and heat alarms as well as CO alarms.
   void silence();

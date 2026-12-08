@@ -23,7 +23,7 @@ CONFIG_SCHEMA = cv.Schema(
             button.ApplyButton, icon="mdi:bullhorn"
         ),
         # A real alarm on every alarm on the network, reported as a fire or as CO; it sounds
-        # until silenced.
+        # until silenced. Pressed during the alarms' hush period, it sounds when that ends.
         cv.Optional(CONF_START_SMOKE_ALARM): button.button_schema(
             button.ApplyButton, icon="mdi:smoke-detector-variant-alert"
         ),

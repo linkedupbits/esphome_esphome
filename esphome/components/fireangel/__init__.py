@@ -146,6 +146,7 @@ automation.register_apply_action(
     "fireangel.silence", _HUB_ACTION_SCHEMA, automation.ApplyCall("silence()")
 )
 # Makes every alarm sound as if a device of that type had detected a fire or CO, until silenced.
+# During the alarms' hush period it is held and sounds when that ends.
 automation.register_apply_action(
     "fireangel.start_alarm",
     cv.Schema(
