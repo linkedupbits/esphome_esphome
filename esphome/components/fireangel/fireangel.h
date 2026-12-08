@@ -2,8 +2,12 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
-#ifdef FIREANGEL_ALARM_COUNT
+#ifdef USE_BINARY_SENSOR
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#endif
+#ifdef USE_FIREANGEL_LAST_SEEN
+#include "esphome/components/text_sensor/text_sensor.h"
+#include "esphome/components/time/real_time_clock.h"
 #endif
 #include "wisafe2_framing.h"
 #include "wisafe2_protocol.h"
@@ -48,13 +52,20 @@ static constexpr uint32_t WISAFE2_DISCOVERY_INTERVAL_MS = 60000;
 // range, or a mesh member that does not take queries) costs little radio time.
 static constexpr uint8_t WISAFE2_SLOT_BACKOFF_MAX_SHIFT = 5;
 
-#ifdef FIREANGEL_ALARM_COUNT
 // One alarm on the WiSafe2 network, listed in the configuration by its device id.
 class FireAngelAlarm final {
  public:
   explicit FireAngelAlarm(uint32_t address) : address_(address) {}
   uint32_t get_address() const { return this->address_; }
 
+#ifdef USE_FIREANGEL_LAST_SEEN
+  void publish_last_seen(const char *timestamp, size_t len) {
+    PUBLISH_STATE(this->last_seen_text_sensor_, timestamp, len);
+  }
+  SUB_TEXT_SENSOR(last_seen)
+#endif
+
+#ifdef USE_BINARY_SENSOR
   void publish_alarm(bool state) { PUBLISH_STATE(this->alarm_binary_sensor_, state); }
   // An alarm reports no ongoing alarm when asked for its status, so one that answers is assumed
   // quiet until it sends an alarm event, as ws2mqtt does.
@@ -66,11 +77,11 @@ class FireAngelAlarm final {
   SUB_BINARY_SENSOR(radio_module_battery_low)
   SUB_BINARY_SENSOR(docked)
   SUB_BINARY_SENSOR(fault)
+#endif
 
  protected:
   const uint32_t address_;
 };
-#endif
 
 // Hub for the WiSafe2 mesh protocol (FireAngel smoke/heat/CO alarms), talking to the radio
 // module directly over its SPI pins. The module is the SPI controller and clocks one byte per
@@ -103,6 +114,9 @@ class FireAngelComponent final : public Component {
 #ifdef FIREANGEL_ALARM_COUNT
   void register_alarm(FireAngelAlarm *alarm) { this->alarms_.push_back(alarm); }
 #endif
+#ifdef USE_FIREANGEL_LAST_SEEN
+  void set_time(time::RealTimeClock *time) { this->time_ = time; }
+#endif
 
  protected:
   static void cs_isr_(FireAngelComponent *self);
@@ -126,9 +140,8 @@ class FireAngelComponent final : public Component {
   void slot_answered_(uint8_t sid, uint8_t subsubtype);
   void send_next_slot_query_(uint32_t now);
   void run_discovery_(uint32_t now);
-#ifdef FIREANGEL_ALARM_COUNT
-  FireAngelAlarm *find_alarm_(uint32_t address);
-#endif
+  // The configured alarm with this device id, or nullptr; stamps its last-seen time.
+  FireAngelAlarm *heard_from_(uint32_t address);
   void found_device_(uint32_t address, uint8_t sid, uint8_t device_type, uint16_t model);
 
   InternalGPIOPin *cs_pin_;
@@ -136,6 +149,9 @@ class FireAngelComponent final : public Component {
   InternalGPIOPin *mosi_pin_;
   InternalGPIOPin *miso_pin_;
   InternalGPIOPin *handshake_pin_;
+#ifdef USE_FIREANGEL_LAST_SEEN
+  time::RealTimeClock *time_{nullptr};
+#endif
   const uint32_t device_id_;
   const uint16_t model_;
   const uint8_t device_type_;
