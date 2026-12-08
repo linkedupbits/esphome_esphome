@@ -111,6 +111,8 @@ class FireAngelComponent final : public Component {
 
   // Makes every alarm on the network run its test, as pressing a test button does.
   void test_all();
+  // Silences every sounding alarm on the network, smoke and heat alarms as well as CO alarms.
+  void silence();
 
   SLOT_LIST(FireAngelAlarm, alarms_, register_alarm, FIREANGEL_ALARM_COUNT)
 #ifdef USE_FIREANGEL_LAST_SEEN
@@ -132,6 +134,7 @@ class FireAngelComponent final : public Component {
 
   void enqueue_tx_(const uint8_t *data, size_t len);
   void send_welcome_response_();
+  void send_silence_(uint8_t group);
   void send_diagnostic_request_();
   void send_query_sidmap_();
   void send_query_diagnostic_details_(uint8_t sid, uint8_t subsubtype);

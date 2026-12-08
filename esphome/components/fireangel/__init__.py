@@ -130,8 +130,13 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_component(var, config)
 
 
+_HUB_ACTION_SCHEMA = automation.maybe_simple_id(
+    {cv.GenerateID(): cv.use_id(FireAngelComponent)}
+)
+
 automation.register_apply_action(
-    "fireangel.test_all",
-    automation.maybe_simple_id({cv.GenerateID(): cv.use_id(FireAngelComponent)}),
-    automation.ApplyCall("test_all()"),
+    "fireangel.test_all", _HUB_ACTION_SCHEMA, automation.ApplyCall("test_all()")
+)
+automation.register_apply_action(
+    "fireangel.silence", _HUB_ACTION_SCHEMA, automation.ApplyCall("silence()")
 )

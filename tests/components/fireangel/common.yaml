@@ -12,6 +12,12 @@ button:
     name: Test all alarms
     on_press:
       - fireangel.test_all: wisafe2_gateway
+      - fireangel.silence: wisafe2_gateway
+  - platform: fireangel
+    silence:
+      name: Silence alarms
+    test_all:
+      name: Test alarms
 
 esphome:
   devices:
