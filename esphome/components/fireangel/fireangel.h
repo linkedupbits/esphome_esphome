@@ -57,6 +57,9 @@ class FireAngelAlarm final {
  public:
   explicit FireAngelAlarm(uint32_t address) : address_(address) {}
   uint32_t get_address() const { return this->address_; }
+  // The mesh slot the alarm was last heard in, or WISAFE2_SID_NOT_CONNECTED before that.
+  uint8_t get_sid() const { return this->sid_; }
+  void set_sid(uint8_t sid) { this->sid_ = sid; }
 
 #ifdef USE_FIREANGEL_LAST_SEEN
   void publish_last_seen(const char *timestamp, size_t len) {
@@ -81,6 +84,7 @@ class FireAngelAlarm final {
 
  protected:
   const uint32_t address_;
+  uint8_t sid_{WISAFE2_SID_NOT_CONNECTED};
 };
 
 // Hub for the WiSafe2 mesh protocol (FireAngel smoke/heat/CO alarms), talking to the radio
@@ -118,6 +122,8 @@ class FireAngelComponent final : public Component {
   void start_alarm(uint8_t device_type);
   // Silences every sounding alarm on the network, smoke and heat alarms as well as CO alarms.
   void silence();
+  // Asks one alarm for its status now; the answer comes seconds to minutes later.
+  void refresh(FireAngelAlarm *alarm);
 
 #ifdef FIREANGEL_ALARM_COUNT
   void register_alarm(FireAngelAlarm *alarm) { this->alarms_.push_back(alarm); }
@@ -149,8 +155,9 @@ class FireAngelComponent final : public Component {
   void slot_answered_(uint8_t sid, uint8_t subsubtype);
   void send_next_slot_query_(uint32_t now);
   void run_discovery_(uint32_t now);
-  // The configured alarm with this device id, or nullptr; stamps its last-seen time.
-  FireAngelAlarm *heard_from_(uint32_t address);
+  // The configured alarm with this device id, or nullptr; stamps its last-seen time and, when the
+  // frame carries one (sid < 64), notes its slot.
+  FireAngelAlarm *heard_from_(uint32_t address, uint8_t sid);
   void found_device_(uint32_t address, uint8_t sid, uint8_t device_type, uint16_t model);
 
   InternalGPIOPin *cs_pin_;
