@@ -43,3 +43,21 @@ binary_sensor:
     alarm:
       name: Carbon monoxide
       device_class: carbon_monoxide
+
+wifi:
+  ap:
+
+time:
+  - platform: sntp
+    id: sntp_time
+
+text_sensor:
+  - platform: fireangel
+    address: 0x3D579E
+    last_seen:
+      name: Last seen
+      device_id: smoke_hall
+  - platform: fireangel
+    address: 0x17A841
+    last_seen:
+      name: Heat alarm last seen
