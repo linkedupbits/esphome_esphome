@@ -268,8 +268,9 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       const auto *pkt = reinterpret_cast<const WiSafe2EventAlarm *>(data);
       const uint32_t address = wisafe2_read_device_id(pkt->device_id);
       ESP_LOGI(TAG, "Alarm event from device 0x%06" PRIX32 " (type 0x%02X)", address, pkt->device_type);
+      auto *alarm = this->heard_from_(address);
 #ifdef USE_BINARY_SENSOR
-      if (auto *alarm = this->find_alarm_(address))
+      if (alarm != nullptr)
         alarm->publish_alarm(true);
 #endif
       break;
@@ -280,8 +281,9 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       const auto *pkt = reinterpret_cast<const WiSafe2EventAlarmOff *>(data);
       const uint32_t address = wisafe2_read_device_id(pkt->device_id);
       ESP_LOGI(TAG, "Alarm off event from device 0x%06" PRIX32, address);
+      auto *alarm = this->heard_from_(address);
 #ifdef USE_BINARY_SENSOR
-      if (auto *alarm = this->find_alarm_(address))
+      if (alarm != nullptr)
         alarm->publish_alarm(false);
 #endif
       break;
@@ -290,7 +292,9 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       if (len < sizeof(WiSafe2EventButtonIn))
         break;
       const auto *pkt = reinterpret_cast<const WiSafe2EventButtonIn *>(data);
-      ESP_LOGI(TAG, "Test button pressed on device 0x%06" PRIX32, wisafe2_read_device_id(pkt->device_id));
+      const uint32_t address = wisafe2_read_device_id(pkt->device_id);
+      ESP_LOGI(TAG, "Test button pressed on device 0x%06" PRIX32, address);
+      this->heard_from_(address);
       break;
     }
     case WISAFE2_CMD_ERROR: {
@@ -299,8 +303,9 @@ void FireAngelComponent::dispatch_(const uint8_t *data, size_t len) {
       const auto *pkt = reinterpret_cast<const WiSafe2Error *>(data);
       const uint32_t address = wisafe2_read_device_id(pkt->device_id);
       ESP_LOGD(TAG, "Error/state from device 0x%06" PRIX32 ": flags=0x%02X", address, pkt->error_flags);
+      auto *alarm = this->heard_from_(address);
 #ifdef USE_BINARY_SENSOR
-      if (auto *alarm = this->find_alarm_(address))
+      if (alarm != nullptr)
         alarm->publish_flags(pkt->error_flags);
 #endif
       break;
@@ -363,8 +368,9 @@ void FireAngelComponent::dispatch_diagnostic_details_(const uint8_t *data, size_
       this->slot_answered_(pkt->sid, WISAFE2_DIAG_REMOTE_STATUS_STATE);
       if (pkt->sid < 64)
         this->status_known_sids_ |= UINT64_C(1) << pkt->sid;
+      auto *alarm = this->heard_from_(address);
 #ifdef USE_BINARY_SENSOR
-      if (auto *alarm = this->find_alarm_(address)) {
+      if (alarm != nullptr) {
         alarm->publish_reachable();
         alarm->publish_flags(pkt->flags);
       }
@@ -469,24 +475,37 @@ void FireAngelAlarm::publish_reachable() {
   if (this->alarm_binary_sensor_ != nullptr && !this->alarm_binary_sensor_->has_state())
     this->alarm_binary_sensor_->publish_state(false);
 }
+#endif
 
-FireAngelAlarm *FireAngelComponent::find_alarm_(uint32_t address) {
+FireAngelAlarm *FireAngelComponent::heard_from_(uint32_t address) {
   for (auto *alarm : this->alarms_) {
-    if (alarm->get_address() == address)
-      return alarm;
+    if (alarm->get_address() != address)
+      continue;
+#ifdef USE_FIREANGEL_LAST_SEEN
+    // Without a valid clock yet, the frame goes undated rather than dated wrongly.
+    // Local time with its UTC offset: the same instant to Home Assistant, readable in the logs.
+    ESPTime now = this->time_->now();
+    if (now.is_valid()) {
+      char timestamp[sizeof("2026-01-01T00:00:00+13:00")];
+      size_t len = now.strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%S");
+      const int32_t offset = ESPTime::timezone_offset();
+      const uint32_t offset_minutes = static_cast<uint32_t>(offset < 0 ? -offset : offset) / 60;
+      len += snprintf(timestamp + len, sizeof(timestamp) - len, "%c%02" PRIu32 ":%02" PRIu32, offset < 0 ? '-' : '+',
+                      offset_minutes / 60, offset_minutes % 60);
+      alarm->publish_last_seen(timestamp, len);
+    }
+#endif
+    return alarm;
   }
   return nullptr;
 }
-#endif
 
 void FireAngelComponent::found_device_(uint32_t address, uint8_t sid, uint8_t device_type, uint16_t model) {
-#ifdef USE_BINARY_SENSOR
-  if (this->find_alarm_(address) != nullptr) {
+  if (this->heard_from_(address) != nullptr) {
     ESP_LOGD(TAG, "Found alarm 0x%06" PRIX32 " at sid %u (type 0x%02X, model 0x%04X)", address, sid, device_type,
              model);
     return;
   }
-#endif
   ESP_LOGW(TAG,
            "Found alarm 0x%06" PRIX32 " at sid %u (type 0x%02X, model 0x%04X) that the configuration does not list; "
            "add a fireangel binary_sensor with address: 0x%06" PRIX32,
@@ -505,11 +524,9 @@ void FireAngelComponent::dump_config() {
   LOG_PIN("  MOSI Pin: ", this->mosi_pin_);
   LOG_PIN("  MISO Pin: ", this->miso_pin_);
   LOG_PIN("  Handshake Pin: ", this->handshake_pin_);
-#ifdef USE_BINARY_SENSOR
   for (auto *alarm : this->alarms_) {
     ESP_LOGCONFIG(TAG, "  Alarm: 0x%06" PRIX32, alarm->get_address());
   }
-#endif
 }
 
 }  // namespace esphome::fireangel
