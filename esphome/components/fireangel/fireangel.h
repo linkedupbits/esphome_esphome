@@ -111,6 +111,10 @@ class FireAngelComponent final : public Component {
 
   // Makes every alarm on the network run its test, as pressing a test button does.
   void test_all();
+  // Starts a real alarm on every device on the network, reported as coming from a device of this
+  // type (WISAFE2_DEVICE_TYPE_SMOKE, _HEAT or _CO) that detected a fire or CO. Like a test, it
+  // reaches every alarm whatever the type. It sounds until silenced.
+  void start_alarm(uint8_t device_type);
   // Silences every sounding alarm on the network, smoke and heat alarms as well as CO alarms.
   void silence();
 
@@ -214,6 +218,9 @@ class FireAngelComponent final : public Component {
   // The sid whose answer is awaited, or WISAFE2_SID_NOT_CONNECTED when no slot query is out.
   uint8_t awaiting_sid_{WISAFE2_SID_NOT_CONNECTED};
   uint8_t awaiting_subsubtype_{0};
+  // A diagnostic request is out and its answer has not arrived. Any other diagnostic response is
+  // one the radio module sent unasked, which the C19HOP bridge reads as a missing-device event.
+  bool diagnostic_requested_{false};
 };
 
 }  // namespace esphome::fireangel

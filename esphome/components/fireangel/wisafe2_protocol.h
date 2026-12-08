@@ -117,6 +117,16 @@ struct WiSafe2EventButtonIn {
   uint8_t stop;
 } __attribute__((packed));
 
+// Outgoing: start a real alarm on every device of one type (cmd == WISAFE2_CMD_EVENT_ALARM), as
+// the C19HOP WiSafe2-to-HomeAssistant-Bridge project's emergency commands do.
+struct WiSafe2EventAlarmOut {
+  uint8_t cmd;
+  uint8_t device_id[3];
+  uint8_t device_type;
+  uint8_t unknown;
+  uint8_t stop;
+} __attribute__((packed));
+
 // Outgoing: request every device to run its test button event (same cmd value as above, shorter
 // payload - the radio module fans this out to the mesh rather than a real device sending it).
 struct WiSafe2EventButtonOut {
