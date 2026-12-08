@@ -27,6 +27,11 @@ button:
       name: Start heat alarm
     start_co_alarm:
       name: Start CO alarm
+  - platform: fireangel
+    address: 0x3D579E
+    refresh:
+      name: Refresh
+      device_id: smoke_hall
 
 esphome:
   devices:
