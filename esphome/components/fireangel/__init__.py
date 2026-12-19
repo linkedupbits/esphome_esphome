@@ -5,25 +5,19 @@ from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components.const import CONF_DEVICE_TYPE
 from esphome.components.esp32_hosted import CONF_HANDSHAKE_PIN
+from esphome.components.spi_peripheral import SPIPeripheralComponent
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_ADDRESS,
-    CONF_CLK_PIN,
-    CONF_CS_PIN,
-    CONF_DEVICE_ID,
-    CONF_ID,
-    CONF_MISO_PIN,
-    CONF_MODEL,
-    CONF_MOSI_PIN,
-    CONF_TYPE,
-)
+from esphome.const import CONF_ADDRESS, CONF_DEVICE_ID, CONF_ID, CONF_MODEL, CONF_TYPE
 from esphome.core import ID, core_data_accessor
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@linkedupbits"]
+DEPENDENCIES = ["spi_peripheral"]
 DOMAIN = "fireangel"
+
+CONF_SPI_PERIPHERAL_ID = "spi_peripheral_id"
 
 fireangel_ns = cg.esphome_ns.namespace("fireangel")
 FireAngelComponent = fireangel_ns.class_("FireAngelComponent", cg.Component)
@@ -98,12 +92,8 @@ DEFAULT_MODEL = 0x047C
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(FireAngelComponent),
-        # Pin names follow the radio module's own labels: it is the SPI controller, so data
-        # from the module arrives on MOSI and the gateway answers on MISO.
-        cv.Required(CONF_CS_PIN): pins.internal_gpio_input_pin_schema,
-        cv.Required(CONF_CLK_PIN): pins.internal_gpio_input_pin_schema,
-        cv.Required(CONF_MOSI_PIN): pins.internal_gpio_input_pin_schema,
-        cv.Required(CONF_MISO_PIN): pins.internal_gpio_output_pin_schema,
+        # The bus the radio module drives as SPI controller, mode 0 with one byte per transaction.
+        cv.GenerateID(CONF_SPI_PERIPHERAL_ID): cv.use_id(SPIPeripheralComponent),
         cv.Required(CONF_HANDSHAKE_PIN): pins.internal_gpio_output_pin_schema,
         cv.Optional(CONF_DEVICE_ID, default=DEFAULT_DEVICE_ID): cv.hex_int_range(
             min=0, max=0xFFFFFF
@@ -119,10 +109,7 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(
         config[CONF_ID],
-        await cg.gpio_pin_expression(config[CONF_CS_PIN]),
-        await cg.gpio_pin_expression(config[CONF_CLK_PIN]),
-        await cg.gpio_pin_expression(config[CONF_MOSI_PIN]),
-        await cg.gpio_pin_expression(config[CONF_MISO_PIN]),
+        await cg.get_variable(config[CONF_SPI_PERIPHERAL_ID]),
         await cg.gpio_pin_expression(config[CONF_HANDSHAKE_PIN]),
         config[CONF_DEVICE_ID],
         config[CONF_MODEL],

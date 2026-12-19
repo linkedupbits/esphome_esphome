@@ -22,80 +22,67 @@ static constexpr uint16_t WISAFE2_WELCOME_FIRMWARE = 0x1234;
 static constexpr uint32_t HANDSHAKE_PULSE_US = 4;
 
 void FireAngelComponent::setup() {
-  this->cs_pin_->setup();
-  this->clk_pin_->setup();
-  this->mosi_pin_->setup();
-  setup_output_pin(this->miso_pin_, false);
   setup_output_pin(this->handshake_pin_, false);
-  this->cs_isr_pin_ = this->cs_pin_->to_isr();
-  this->mosi_isr_pin_ = this->mosi_pin_->to_isr();
-  this->miso_isr_pin_ = this->miso_pin_->to_isr();
   this->handshake_isr_pin_ = this->handshake_pin_->to_isr();
-  this->selected_ = !this->cs_pin_->digital_read();
-  this->clk_pin_->attach_interrupt(&FireAngelComponent::clk_isr_, this, gpio::INTERRUPT_RISING_EDGE);
-  this->cs_pin_->attach_interrupt(&FireAngelComponent::cs_isr_, this, gpio::INTERRUPT_ANY_EDGE);
   this->run_discovery_(millis());
 }
 
-// Mode 0: the controller samples MISO and the gateway samples MOSI on each rising clock edge.
-// The next MISO bit is set right after the edge; the next edge is about 16 us later.
-void IRAM_ATTR FireAngelComponent::clk_isr_(FireAngelComponent *self) {
-  if (!self->selected_)
-    return;
-  self->rx_shift_ = (self->rx_shift_ << 1) | (self->mosi_isr_pin_.digital_read() ? 1 : 0);
-  if (self->rx_bits_ < UINT8_MAX)
-    self->rx_bits_++;
-  if (self->tx_byte_) {
-    self->tx_shift_ <<= 1;
-    self->miso_isr_pin_.digital_write((self->tx_shift_ & 0x80) != 0);
+// The bus loaded the next slot. The controller clocks nothing until the handshake rises, so this
+// is where a received byte is acknowledged, or the controller asked to clock out a byte to send.
+void IRAM_ATTR FireAngelComponent::pre_hook(void *arg, const spi_peripheral::TransactionInfo &info) {
+  auto *self = static_cast<FireAngelComponent *>(arg);
+  portENTER_CRITICAL_ISR(&self->tx_lock_);
+  const bool ack = self->ack_pending_;
+  self->ack_pending_ = false;
+  self->loaded_tx_ = self->tx_active_.load(std::memory_order_relaxed) && info.slot == self->tx_slot_;
+  if (self->loaded_tx_) {
+    // As ws2mqtt: the handshake dropped when the last byte ended and rises again while bytes remain.
+    delayMicroseconds(HANDSHAKE_PULSE_US);
+    self->handshake_isr_pin_.digital_write(true);
+  } else if (ack) {
+    // Tells the controller the byte was taken, as the ws2mqtt ATmega does after every byte.
+    self->handshake_isr_pin_.digital_write(true);
+    delayMicroseconds(HANDSHAKE_PULSE_US);
+    self->handshake_isr_pin_.digital_write(false);
   }
+  portEXIT_CRITICAL_ISR(&self->tx_lock_);
 }
 
-void IRAM_ATTR FireAngelComponent::cs_isr_(FireAngelComponent *self) {
-  const bool selected = !self->cs_isr_pin_.digital_read();
-  if (selected == self->selected_)
-    return;
-  self->selected_ = selected;
-
-  if (selected) {
-    self->rx_shift_ = 0;
-    self->rx_bits_ = 0;
-    // Decided once per byte, so a frame loop() starts mid-byte begins with the next byte.
-    self->tx_byte_ = self->tx_active_.load(std::memory_order_acquire);
-    if (self->tx_byte_) {
-      self->tx_shift_ = self->tx_buf_[self->tx_pos_];
-      self->miso_isr_pin_.digital_write((self->tx_shift_ & 0x80) != 0);
-    }
-    return;
-  }
-
-  if (self->tx_byte_) {
-    // As ws2mqtt: whatever the controller clocks in while the gateway sends is ignored, the
-    // handshake drops after every byte and rises again while bytes remain.
+void IRAM_ATTR FireAngelComponent::post_hook(void *arg, const spi_peripheral::TransactionInfo &info) {
+  auto *self = static_cast<FireAngelComponent *>(arg);
+  portENTER_CRITICAL_ISR(&self->tx_lock_);
+  const bool sent = self->loaded_tx_;
+  self->loaded_tx_ = false;
+  if (info.slot == self->tx_slot_)
+    self->tx_slot_ = NO_TX_SLOT;
+  const bool active = self->tx_active_.load(std::memory_order_relaxed);
+  // A byte loaded for a frame loop() has since abandoned was clocked by the controller on its own,
+  // so it is a received byte.
+  if (sent && active) {
+    // Whatever the controller clocks in while the gateway sends is ignored.
     self->handshake_isr_pin_.digital_write(false);
     if (++self->tx_pos_ >= self->tx_len_) {
-      self->miso_isr_pin_.digital_write(false);
       self->tx_active_.store(false, std::memory_order_release);
     } else {
-      delayMicroseconds(HANDSHAKE_PULSE_US);
-      self->handshake_isr_pin_.digital_write(true);
+      self->tx_slot_ = self->bus_->set_next_tx_bytes(&self->tx_buf_[self->tx_pos_], 1);
     }
-    return;
-  }
-
-  if (self->rx_bits_ == 0)
-    return;
-  const uint32_t head = self->rx_head_.load(std::memory_order_relaxed);
-  if (head - self->rx_tail_.load(std::memory_order_acquire) >= FIREANGEL_RX_RING_SIZE) {
-    self->rx_overflows_.fetch_add(1, std::memory_order_relaxed);
   } else {
-    self->rx_ring_[head & (FIREANGEL_RX_RING_SIZE - 1)] = (uint16_t(self->rx_bits_) << 8) | self->rx_shift_;
-    self->rx_head_.store(head + 1, std::memory_order_release);
+    if (info.bits > 0) {
+      const uint32_t head = self->rx_head_.load(std::memory_order_relaxed);
+      if (head - self->rx_tail_.load(std::memory_order_acquire) >= FIREANGEL_RX_RING_SIZE) {
+        self->rx_overflows_.fetch_add(1, std::memory_order_relaxed);
+      } else {
+        const uint16_t bits = std::min<uint32_t>(info.bits, UINT8_MAX);
+        self->rx_ring_[head & (FIREANGEL_RX_RING_SIZE - 1)] = (bits << 8) | info.rx_data[0];
+        self->rx_head_.store(head + 1, std::memory_order_release);
+      }
+      self->ack_pending_ = true;
+    }
+    // A frame loop() started during this byte goes out from the next slot.
+    if (active && self->tx_slot_ == NO_TX_SLOT)
+      self->tx_slot_ = self->bus_->set_next_tx_bytes(&self->tx_buf_[self->tx_pos_], 1);
   }
-  // Tells the controller the byte was taken, as the ws2mqtt ATmega does after every byte.
-  self->handshake_isr_pin_.digital_write(true);
-  delayMicroseconds(HANDSHAKE_PULSE_US);
-  self->handshake_isr_pin_.digital_write(false);
+  portEXIT_CRITICAL_ISR(&self->tx_lock_);
 }
 
 void FireAngelComponent::read_rx_ring_(uint32_t now) {
@@ -145,15 +132,27 @@ void FireAngelComponent::start_tx_(uint32_t now) {
   this->tx_head_ = (this->tx_head_ + 1) % this->tx_queue_.size();
   this->tx_count_--;
   this->last_tx_at_ms_ = now;
+  // The controller clocks the frame out one byte per handshake, which the pre hook raises once a
+  // slot holding the next byte is loaded. Between bytes the bus restarts with the first byte in
+  // slot 0; during one, the post hook puts it in the next slot.
+  portENTER_CRITICAL(&this->tx_lock_);
   this->tx_active_.store(true, std::memory_order_release);
-  // Asks the controller to clock the frame out, one byte per handshake.
-  this->handshake_pin_->digital_write(true);
+  const bool restart = !this->bus_->is_selected();
+  if (restart)
+    this->tx_slot_ = 0;
+  portEXIT_CRITICAL(&this->tx_lock_);
+  if (restart)
+    this->bus_->restart_tx(this->tx_buf_.data(), 1);
 }
 
 void FireAngelComponent::tx_timed_out_() {
+  portENTER_CRITICAL(&this->tx_lock_);
   this->tx_active_.store(false, std::memory_order_release);
   this->handshake_pin_->digital_write(false);
-  this->miso_pin_->digital_write(false);
+  this->tx_slot_ = NO_TX_SLOT;
+  // A slot still holding a byte of the frame sends it if the controller clocks on its own; the
+  // post hook takes that transaction as a received byte.
+  portEXIT_CRITICAL(&this->tx_lock_);
 
   // Only a frame the controller never started on is offered again: resending a partly sent one
   // would repeat its first bytes.
@@ -582,10 +581,6 @@ void FireAngelComponent::dump_config() {
                 "  Model: 0x%04X\n"
                 "  Device type: 0x%02X",
                 this->device_id_, this->model_, this->device_type_);
-  LOG_PIN("  CS Pin: ", this->cs_pin_);
-  LOG_PIN("  CLK Pin: ", this->clk_pin_);
-  LOG_PIN("  MOSI Pin: ", this->mosi_pin_);
-  LOG_PIN("  MISO Pin: ", this->miso_pin_);
   LOG_PIN("  Handshake Pin: ", this->handshake_pin_);
   for (auto *alarm : this->alarms_) {
     ESP_LOGCONFIG(TAG, "  Alarm: 0x%06" PRIX32, alarm->get_address());
