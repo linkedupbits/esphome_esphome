@@ -61,6 +61,8 @@ void IRAM_ATTR FireAngelComponent::post_hook(void *arg, const spi_peripheral::Tr
   if (sent && active) {
     // Whatever the controller clocks in while the gateway sends is ignored.
     self->handshake_isr_pin_.digital_write(false);
+    if (info.bits != 8)
+      self->tx_damaged_.fetch_add(1, std::memory_order_relaxed);
     if (++self->tx_pos_ >= self->tx_len_) {
       self->tx_active_.store(false, std::memory_order_release);
     } else {
@@ -174,6 +176,14 @@ void FireAngelComponent::loop() {
   const uint32_t now = App.get_loop_component_start_time();
 
   this->read_rx_ring_(now);
+
+  // The radio module acknowledges a damaged frame but never answers it, so nothing else would show this.
+  const uint32_t damaged = this->tx_damaged_.load(std::memory_order_relaxed);
+  if (damaged != this->tx_damaged_seen_ && !this->tx_active_.load(std::memory_order_relaxed)) {
+    ESP_LOGW(TAG, "%" PRIu32 " sent bytes did not have 8 clock edges; the radio module got wrong data",
+             damaged - this->tx_damaged_seen_);
+    this->tx_damaged_seen_ = damaged;
+  }
 
   if (this->rx_frame_len_ > 0 && now - this->last_byte_at_ms_ >= WISAFE2_FRAME_TIMEOUT_MS) {
     ESP_LOGW(TAG, "Discarding incomplete frame (%zu bytes, no stop byte within %" PRIu32 "ms)", this->rx_frame_len_,

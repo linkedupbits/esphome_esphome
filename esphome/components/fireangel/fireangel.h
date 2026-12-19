@@ -173,6 +173,7 @@ class FireAngelComponent final : public Component {
   std::atomic<uint32_t> rx_head_{0};  // written only by the interrupt handler
   std::atomic<uint32_t> rx_tail_{0};  // written only by loop()
   std::atomic<uint32_t> rx_overflows_{0};
+  std::atomic<uint32_t> tx_damaged_{0};  // sent bytes that did not have 8 clock edges
   std::array<uint8_t, WISAFE2_MAX_FRAME_SIZE> tx_buf_{};
   // Guards the sending state and the handshake between loop() and the hooks.
   portMUX_TYPE tx_lock_ = portMUX_INITIALIZER_UNLOCKED;
@@ -191,6 +192,7 @@ class FireAngelComponent final : public Component {
   size_t rx_frame_len_{0};
   uint32_t last_byte_at_ms_{0};
   uint32_t rx_overflows_seen_{0};
+  uint32_t tx_damaged_seen_{0};
 
   struct TxFrame {
     std::array<uint8_t, WISAFE2_MAX_FRAME_SIZE> data{};
