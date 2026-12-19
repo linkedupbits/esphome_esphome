@@ -71,9 +71,9 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if (address := config.get(CONF_ADDRESS)) is None:
-        return config
+        return
     entries = fv.platform_entries(
         domain="button",
         platform=DOMAIN,
@@ -85,7 +85,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "put all of its button entities in one entry",
             path=[CONF_ADDRESS],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
