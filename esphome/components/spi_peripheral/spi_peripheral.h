@@ -5,6 +5,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
+#include "compat_2026_12.h"
 
 #include <atomic>
 #include <span>
