@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <vector>
 
 #include "esphome/core/helpers.h"
 
@@ -76,10 +75,13 @@ class ElmClient {
   void set_on_setup_failed(SetupFailedFn fn) { this->on_setup_failed_ = fn; }
   void set_command_timeout_ms(uint32_t ms) { this->timeout_ms_ = ms; }
 
-  // Ignores a duplicate (same request_id and service). Keeps queries to one request_id together, in the order
-  // added, so the header is switched once per ECU per cycle. A gate query goes first in its ECU's group.
+  // Allocates the query table and the command queue; call once, before add_query().
+  void init(size_t max_queries);
+  // Ignores a duplicate (same request_id and service) and refuses a query when the table is full. Keeps queries to
+  // one request_id together, in the order added, so the header is switched once per ECU per cycle. A gate query goes
+  // first in its ECU's group.
   bool add_query(const Query &query);
-  const std::vector<Query> &queries() const { return this->queries_; }
+  const FixedVector<Query> &queries() const { return this->queries_; }
   State state() const { return this->state_; }
   // The transport is up: sets the adapter up.
   void on_connected(uint32_t now);
@@ -106,18 +108,18 @@ class ElmClient {
     uint16_t arg;  // INIT: index, QUERY: query index, SET_HEADER/FC_HEADER/RX_FILTER: CAN id
   };
 
-  // Fixed-capacity FIFO: allocates only in ensure_capacity(), a no-op once the largest need is reached.
+  // Fixed-capacity FIFO: allocates only in ensure_capacity(), called from init().
   class CommandQueue {
    public:
     void ensure_capacity(size_t min_capacity);
     void clear() { this->size_ = this->head_ = 0; }
-    // Drops the item when ensure_capacity() did not leave room; counted so it can be reported.
+    // Drops the item when there is no room; counted so it can be reported.
     void push_back(Item item);
     size_t take_dropped();
     bool empty() const { return this->head_ >= this->size_; }
     Item pop_front() { return this->data_[this->head_++]; }
     // Removes the not yet sent queries to one ECU; returns how many.
-    size_t remove_queries(const std::vector<Query> &queries, uint16_t request_id);
+    size_t remove_queries(const FixedVector<Query> &queries, uint16_t request_id);
 
    protected:
     std::unique_ptr<Item[]> data_;
@@ -134,7 +136,6 @@ class ElmClient {
 
   void start_init_(uint32_t now);
   void start_(State state, uint32_t now);
-  void ensure_queue_capacity_();
   void enqueue_query_(uint16_t index);
   size_t format_(const Item &item, char *buf) const;
   void error_(bool routine, const char *format, ...) __attribute__((format(printf, 3, 4)));
@@ -155,7 +156,7 @@ class ElmClient {
   SetupFailedFn on_setup_failed_{};
   ReplyFn command_done_{};
   const char *command_{nullptr};  // of send_command(), until answered
-  std::vector<Query> queries_;
+  FixedVector<Query> queries_;
   CommandQueue queue_;
   IsoTpAssembler asm_;
   uint32_t sent_at_{0};

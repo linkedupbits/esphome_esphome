@@ -11,6 +11,7 @@ namespace esphome::elm327_ble {
 // An ELM327 adapter on BLE: one characteristic for both directions, notify for the replies.
 class Elm327Ble final : public elm327::Elm327, public ble_client::BLEClientNode {
  public:
+  using Elm327::Elm327;
   void dump_config() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;

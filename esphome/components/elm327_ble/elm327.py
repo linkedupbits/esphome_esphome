@@ -20,7 +20,7 @@ CONFIG_SCHEMA = elm327.ELM327_SCHEMA.extend(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
+    var = cg.new_Pvariable(config[CONF_ID], cg.RawExpression("ELM327_QUERY_COUNT"))
     await elm327.register_elm327(var, config)
     await ble_client.register_ble_node(var, config)
     cg.add(var.set_service_uuid16(config[CONF_SERVICE_UUID]))

@@ -117,7 +117,7 @@ size_t ElmClient::CommandQueue::take_dropped() {
   return dropped;
 }
 
-size_t ElmClient::CommandQueue::remove_queries(const std::vector<Query> &queries, uint16_t request_id) {
+size_t ElmClient::CommandQueue::remove_queries(const FixedVector<Query> &queries, uint16_t request_id) {
   size_t write = this->head_;
   for (size_t read = this->head_; read < this->size_; read++) {
     const Item &it = this->data_[read];
@@ -128,6 +128,11 @@ size_t ElmClient::CommandQueue::remove_queries(const std::vector<Query> &queries
   size_t removed = this->size_ - write;
   this->size_ = write;
   return removed;
+}
+
+void ElmClient::init(size_t max_queries) {
+  this->queries_.init(max_queries);
+  this->queue_.ensure_capacity(std::max(NUM_INIT_COMMANDS, max_queries * MAX_ITEMS_PER_QUERY));
 }
 
 bool ElmClient::add_query(const Query &query) {
@@ -156,7 +161,12 @@ bool ElmClient::add_query(const Query &query) {
   }
   if (seen_ecu && query.gate)
     insert_at = first_of_ecu;
-  this->queries_.insert(this->queries_.begin() + insert_at, query);
+  if (this->queries_.full()) {
+    this->error_(false, "Query table full (%zu), not added", this->queries_.capacity());
+    return false;
+  }
+  this->queries_.push_back(query);
+  std::rotate(this->queries_.begin() + insert_at, this->queries_.end() - 1, this->queries_.end());
   return true;
 }
 
@@ -244,7 +254,6 @@ void ElmClient::step_(uint32_t now) {
     if (this->on_cycle_end_.is_set())
       this->on_cycle_end_.invoke(this->replies_);
   } else if (this->command_ != nullptr) {
-    this->queue_.ensure_capacity(1);
     this->queue_.clear();
     this->queue_.push_back({Cmd::USER, 0});
     this->reply_[0] = '\0';
@@ -264,7 +273,6 @@ void ElmClient::start_init_(uint32_t now) {
 }
 
 void ElmClient::start_(State state, uint32_t now) {
-  this->ensure_queue_capacity_();
   this->queue_.clear();
   this->state_ = state;
   if (state == State::INIT) {
@@ -283,10 +291,6 @@ void ElmClient::start_(State state, uint32_t now) {
     return;
   }
   this->send_next_(now);
-}
-
-void ElmClient::ensure_queue_capacity_() {
-  this->queue_.ensure_capacity(std::max(NUM_INIT_COMMANDS, this->queries_.size() * MAX_ITEMS_PER_QUERY));
 }
 
 void ElmClient::enqueue_query_(uint16_t index) {

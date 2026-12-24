@@ -61,6 +61,7 @@ ELM327_SCHEMA = cv.Schema(
 _request_result_slot = cg.slot_counter("ELM327_RESULT_CALLBACK_COUNT")
 _request_cycle_end_slot = cg.slot_counter("ELM327_CYCLE_END_CALLBACK_COUNT")
 _request_disconnect_slot = cg.slot_counter("ELM327_DISCONNECT_CALLBACK_COUNT")
+_request_query_slot = cg.slot_counter("ELM327_QUERY_COUNT")
 
 
 def request_result_listener(hub: MockObj) -> None:
@@ -78,6 +79,12 @@ def request_disconnect_listener(hub: MockObj) -> None:
     _request_disconnect_slot(str(hub))
 
 
+def request_query_slots(hub: MockObj, count: int) -> None:
+    """Reserve room in hub's query table for count add_query() calls."""
+    for _ in range(count):
+        _request_query_slot(str(hub))
+
+
 automation.register_apply_action(
     "elm327.poll",
     automation.maybe_simple_id({cv.GenerateID(): cv.use_id(Elm327)}),
@@ -86,7 +93,9 @@ automation.register_apply_action(
 
 
 async def register_elm327(var: MockObj, config: ConfigType) -> None:
-    """Set up the driver a platform created."""
+    """Set up the driver a platform created with ELM327_QUERY_COUNT as its query capacity."""
+    # The define must exist; one spare slot when there are no queries
+    request_query_slots(var, len(config[CONF_QUERIES]) or 1)
     await cg.register_component(var, config)
     cg.add(var.set_command_timeout(config[CONF_COMMAND_TIMEOUT]))
     for q in config[CONF_QUERIES]:

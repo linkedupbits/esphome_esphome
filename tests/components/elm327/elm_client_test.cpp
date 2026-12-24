@@ -81,6 +81,7 @@ static std::vector<std::string> names(const ElmClient &client) {
 
 TEST(AddQueryTest, GroupsByEcuAndPutsGateFirst) {
   ElmClient client;
+  client.init(8);
   EXPECT_TRUE(client.add_query({"b", 0x79B, 0x7BB, "2102"}));
   EXPECT_TRUE(client.add_query({"other", 0x797, 0x79A, "2103"}));
   EXPECT_TRUE(client.add_query({"c", 0x79B, 0x7BB, "2104"}));
@@ -90,6 +91,7 @@ TEST(AddQueryTest, GroupsByEcuAndPutsGateFirst) {
 
 TEST(AddQueryTest, IgnoresDuplicateRequestAndService) {
   ElmClient client;
+  client.init(8);
   EXPECT_TRUE(client.add_query({"a", 0x79B, 0x7BB, "2101"}));
   EXPECT_FALSE(client.add_query({"a_again", 0x79B, 0x7BB, "2101"}));
   EXPECT_EQ(client.queries().size(), 1u);
@@ -97,6 +99,7 @@ TEST(AddQueryTest, IgnoresDuplicateRequestAndService) {
 
 TEST(AddQueryTest, RejectsLongName) {
   ElmClient client;
+  client.init(8);
   // 33 characters: one more than Query::MAX_NAME_LEN
   EXPECT_FALSE(client.add_query({"abcdefghijklmnopqrstuvwxyz0123456", 0x79B, 0x7BB, "2101"}));
   EXPECT_EQ(client.queries().size(), 0u);
@@ -105,10 +108,19 @@ TEST(AddQueryTest, RejectsLongName) {
   EXPECT_EQ(client.queries().size(), 1u);
 }
 
+TEST(AddQueryTest, RefusesWhenFull) {
+  ElmClient client;
+  client.init(1);
+  EXPECT_TRUE(client.add_query({"a", 0x79B, 0x7BB, "2101"}));
+  EXPECT_FALSE(client.add_query({"b", 0x79B, 0x7BB, "2102"}));
+  EXPECT_EQ(names(client), std::vector<std::string>({"a"}));
+}
+
 // Drives a session the way the hub does; each callback can be told to disconnect the client.
 class ElmClientTest : public ::testing::Test {
  protected:
   void SetUp() override {
+    this->client_.init(8);
     this->client_.set_send(bind_method<&ElmClientTest::send_>(this));
     this->client_.set_on_result(bind_method<&ElmClientTest::on_result_>(this));
     this->client_.set_on_error(bind_method<&ElmClientTest::on_error_>(this));

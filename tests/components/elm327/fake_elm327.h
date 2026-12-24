@@ -10,6 +10,7 @@ namespace esphome::elm327::testing {
 // An adapter with no transport: records what is written and lets the test play the adapter's part
 class FakeElm327 final : public Elm327 {
  public:
+  FakeElm327() : Elm327(8) {}
   void connect() { this->connected_(); }
   void disconnect() { this->disconnected_(); }
   void rx(const std::string &text) { this->receive_(reinterpret_cast<const uint8_t *>(text.data()), text.size()); }

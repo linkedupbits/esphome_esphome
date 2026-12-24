@@ -7,6 +7,7 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
 
+#include <cstddef>
 #include <memory>
 #include <span>
 
@@ -20,6 +21,8 @@ namespace esphome::elm327 {
 // poll and when to hold the link; this component knows nothing about any vehicle.
 class Elm327 : public Component {
  public:
+  // max_queries is the size of the query table: one for each add_query() call
+  explicit Elm327(size_t max_queries) { this->client_.init(max_queries); }
   void setup() override;
   void loop() override;
   void dump_config() override;
@@ -27,7 +30,7 @@ class Elm327 : public Component {
   // Adds a query to every poll; call before the first connection. `name` and `service` must be string literals.
   // Duplicates (same request_id and service) are ignored, so several entities can ask for the same reply. A gate
   // query goes first for its request_id, and without a positive reply the rest of that poll's queries to the ECU
-  // are skipped.
+  // are skipped. Code generation reserves the room with request_query_slots().
   void add_query(const char *name, uint16_t request_id, uint16_t response_id, const char *service, bool gate) {
     this->client_.add_query({name, request_id, response_id, service, gate});
   }
