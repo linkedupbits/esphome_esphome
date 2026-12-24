@@ -5,7 +5,6 @@ ble_client:
 elm327_ble:
   id: test_elm
   ble_client_id: test_elm_client
-  update_interval: 60s
   service_uuid: 0xFFE0
   characteristic_uuid: 0xFFE1
   command_timeout: 5s
@@ -16,14 +15,14 @@ elm327_ble:
       service: "2101"
 
 text_sensor:
-  - platform: elm327_ble
-    elm327_ble_id: test_elm
+  - platform: elm327
+    elm327_id: test_elm
     raw_response:
       name: Raw Response
 
 interval:
   - interval: 5min
     then:
-      - elm327_ble.poll: test_elm
-      - elm327_ble.poll:
+      - elm327.poll: test_elm
+      - elm327.poll:
           id: test_elm

@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace esphome::elm327_ble {
+namespace esphome::elm327 {
 
 // Echo off, linefeeds off, spaces off, headers on, auto-format on, ISO 15765-4 11 bit 500 kbaud, adaptive timing 1,
 // a longer timeout (0x64 * 4 ms) for slow multi-frame replies.
@@ -474,4 +474,4 @@ void ElmClient::send_next_(uint32_t now) {
   }
 }
 
-}  // namespace esphome::elm327_ble
+}  // namespace esphome::elm327

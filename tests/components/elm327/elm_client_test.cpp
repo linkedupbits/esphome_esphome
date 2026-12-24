@@ -4,9 +4,9 @@
 #include <string>
 #include <vector>
 
-#include "esphome/components/elm327_ble/elm_client.h"
+#include "esphome/components/elm327/elm_client.h"
 
-namespace esphome::elm327_ble::testing {
+namespace esphome::elm327::testing {
 
 static std::vector<uint8_t> frame(const char *line, uint16_t &id) {
   std::array<uint8_t, 8> bytes{};
@@ -379,4 +379,4 @@ TEST_F(ElmClientTest, DisconnectFromTheReplyCallbackIsSafe) {
   EXPECT_EQ(this->sent_.size(), sent);
 }
 
-}  // namespace esphome::elm327_ble::testing
+}  // namespace esphome::elm327::testing

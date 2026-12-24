@@ -11,7 +11,7 @@
 
 #include "esphome/core/helpers.h"
 
-namespace esphome::elm327_ble {
+namespace esphome::elm327 {
 
 struct Query {
   const char *name;      // a string literal: it is stored, not copied
@@ -175,4 +175,4 @@ class ElmClient {
   bool line_overflow_{false};
 };
 
-}  // namespace esphome::elm327_ble
+}  // namespace esphome::elm327
