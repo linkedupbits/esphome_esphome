@@ -22,7 +22,7 @@ namespace esphome::elm327 {
 class Elm327 : public Component {
  public:
   // max_queries is the size of the query table: one for each add_query() call
-  explicit Elm327(size_t max_queries) { this->client_.init(max_queries); }
+  explicit Elm327(size_t max_queries);
   void setup() override;
   void loop() override;
   void dump_config() override;
@@ -50,7 +50,7 @@ class Elm327 : public Component {
 #endif
   // Polls as soon as the adapter is idle. A request made while disconnected is refused (returns false): ask again
   // when is_connected(). One still waiting when the link drops is forgotten.
-  bool request_poll() { return this->client_.request_poll(); }
+  bool request_poll();
   // Sends an AT command (e.g. "ATRV"); see ElmClient::send_command().
   bool send_command(const char *command, ElmClient::ReplyFn done) { return this->client_.send_command(command, done); }
   // Connects to the adapter, or disconnects and stays away; a connection with nothing to drop ignores it. Safe to
@@ -64,6 +64,7 @@ class Elm327 : public Component {
   void set_command_timeout(uint32_t ms) { this->client_.set_command_timeout_ms(ms); }
 
 #ifdef USE_TEXT_SENSOR
+  // The setter must be called before setup(), which sizes its buffer; generated code does so.
   SUB_TEXT_SENSOR(raw_response)
 #endif
 

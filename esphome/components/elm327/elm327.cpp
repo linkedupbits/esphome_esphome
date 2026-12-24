@@ -10,12 +10,17 @@ namespace esphome::elm327 {
 
 ESPHOME_LOG_TAG(TAG, "elm327");
 
-void Elm327::setup() {
+// The hooks are set here so that an add_query() error raised before setup() is logged
+Elm327::Elm327(size_t max_queries) {
+  this->client_.init(max_queries);
   this->client_.set_send(bind_method<&Elm327::write_bytes>(this));
   this->client_.set_on_result(bind_method<&Elm327::on_result_>(this));
   this->client_.set_on_error(bind_method<&Elm327::on_error_>(this));
   this->client_.set_on_cycle_end(bind_method<&Elm327::on_cycle_end_>(this));
   this->client_.set_on_setup_failed(bind_method<&Elm327::on_setup_failed_>(this));
+}
+
+void Elm327::setup() {
 #ifdef USE_TEXT_SENSOR
   if (this->raw_response_text_sensor_ != nullptr)
     this->raw_buf_ = std::make_unique<char[]>(Query::MAX_NAME_LEN + 1 + IsoTpAssembler::MAX_MESSAGE_SIZE * 2 + 1);
@@ -32,6 +37,14 @@ void Elm327::dump_config() {
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "Raw response", this->raw_response_text_sensor_);
 #endif
+}
+
+bool Elm327::request_poll() {
+  bool ok = this->client_.request_poll();
+  if (!ok) {
+    ESP_LOGV(TAG, "Poll requested while disconnected, ignored");
+  }
+  return ok;
 }
 
 void Elm327::connected_() {

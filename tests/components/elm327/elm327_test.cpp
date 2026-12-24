@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "esphome/components/logger/logger.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/hal.h"
 #include "fake_elm327.h"
@@ -69,6 +70,18 @@ class Elm327Test : public ::testing::Test {
   std::function<void()> in_result_;
   std::function<void()> in_cycle_end_;
 };
+
+TEST(Elm327SetUpOrder, QueryRefusedBeforeSetUpIsLogged) {
+  FakeElm327 elm;
+  // The test logger only prints while it has a baud rate
+  const uint32_t baud_rate = logger::global_logger->get_baud_rate();
+  logger::global_logger->set_baud_rate(115200);
+  ::testing::internal::CaptureStdout();
+  elm.add_query("abcdefghijklmnopqrstuvwxyz0123456", 0x79B, 0x7BB, "2101", false);  // 33 characters
+  const std::string log = ::testing::internal::GetCapturedStdout();
+  logger::global_logger->set_baud_rate(baud_rate);
+  EXPECT_NE(log.find("Query name longer than 32 characters"), std::string::npos) << log;
+}
 
 TEST_F(Elm327Test, ResultReachesCallbacksAndTextSensor) {
   this->poll_up_to_query_();
