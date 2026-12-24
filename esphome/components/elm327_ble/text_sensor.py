@@ -2,17 +2,17 @@ import esphome.codegen as cg
 from esphome.components import text_sensor
 import esphome.config_validation as cv
 from esphome.const import ENTITY_CATEGORY_DIAGNOSTIC
+from esphome.types import ConfigType
 
-from . import CONF_ELM327_BLE_ID, Elm327Ble
+from . import CONF_ELM327_BLE_ID, HUB_CHILD_SCHEMA
 
 DEPENDENCIES = ["elm327_ble"]
 
 # "<query name>=<hex reply>" of every positive reply (for capturing new fields).
 CONF_RAW_RESPONSE = "raw_response"
 
-CONFIG_SCHEMA = cv.Schema(
+CONFIG_SCHEMA = HUB_CHILD_SCHEMA.extend(
     {
-        cv.GenerateID(CONF_ELM327_BLE_ID): cv.use_id(Elm327Ble),
         cv.Optional(CONF_RAW_RESPONSE): text_sensor.text_sensor_schema(
             icon="mdi:code-braces", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
         ),
@@ -20,7 +20,6 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 
-async def to_code(config):
+async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ELM327_BLE_ID])
-    if conf := config.get(CONF_RAW_RESPONSE):
-        cg.add(hub.set_raw_text_sensor(await text_sensor.new_text_sensor(conf)))
+    await text_sensor.sub_text_sensors(config, hub=hub).each(CONF_RAW_RESPONSE)

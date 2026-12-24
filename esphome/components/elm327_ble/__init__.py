@@ -1,5 +1,6 @@
 import re
 
+from esphome import automation
 import esphome.codegen as cg
 from esphome.components import ble_client
 import esphome.config_validation as cv
@@ -10,8 +11,10 @@ from esphome.const import (
     CONF_SERVICE,
     CONF_SERVICE_UUID,
 )
+from esphome.cpp_generator import MockObj
+from esphome.types import ConfigType
 
-AUTO_LOAD = ["text_sensor"]
+CODEOWNERS = ["@linkedupbits"]
 DEPENDENCIES = ["esp32", "ble_client"]
 DOMAIN = "elm327_ble"
 
@@ -27,7 +30,7 @@ Elm327Ble = elm327_ble_ns.class_(
 )
 
 
-def hex_service(value):
+def hex_service(value: str) -> str:
     """A UDS request without PCI, e.g. "2101" or "22 0E 01"."""
     value = cv.string_strict(value).replace(" ", "").upper()
     if not re.fullmatch(r"([0-9A-F]{2}){1,7}", value):
@@ -48,10 +51,10 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(Elm327Ble),
-            # Raw queries polled on top of what other components register; their replies are
-            # logged and shown by the raw_response text sensor.
+            # Queries polled on top of what other components register; their replies are logged and shown by
+            # the raw_response text sensor.
             cv.Optional(CONF_QUERIES, default=[]): cv.ensure_list(QUERY_SCHEMA),
-            # 16-bit GATT UUIDs; the defaults are the LELink2's (one characteristic both ways).
+            # 16-bit GATT UUIDs; the defaults are the usual ones (one characteristic both ways).
             cv.Optional(CONF_SERVICE_UUID, default=0xFFE0): cv.hex_uint16_t,
             cv.Optional(CONF_CHARACTERISTIC_UUID, default=0xFFE1): cv.hex_uint16_t,
             # How long to wait for the adapter's '>' prompt after each command.
@@ -64,8 +67,36 @@ CONFIG_SCHEMA = (
     .extend(ble_client.BLE_CLIENT_SCHEMA)
 )
 
+HUB_CHILD_SCHEMA = cv.Schema({cv.GenerateID(CONF_ELM327_BLE_ID): cv.use_id(Elm327Ble)})
 
-async def to_code(config):
+_request_result_slot = cg.slot_counter("ELM327_BLE_RESULT_CALLBACK_COUNT")
+_request_cycle_end_slot = cg.slot_counter("ELM327_BLE_CYCLE_END_CALLBACK_COUNT")
+_request_disconnect_slot = cg.slot_counter("ELM327_BLE_DISCONNECT_CALLBACK_COUNT")
+
+
+def request_result_listener(hub: MockObj) -> None:
+    """Reserve one add_result_callback() slot on hub, for a component that registers in setup()."""
+    _request_result_slot(str(hub))
+
+
+def request_cycle_end_listener(hub: MockObj) -> None:
+    """Reserve one add_cycle_end_callback() slot on hub."""
+    _request_cycle_end_slot(str(hub))
+
+
+def request_disconnect_listener(hub: MockObj) -> None:
+    """Reserve one add_disconnect_callback() slot on hub."""
+    _request_disconnect_slot(str(hub))
+
+
+automation.register_apply_action(
+    "elm327_ble.poll",
+    automation.maybe_simple_id({cv.GenerateID(): cv.use_id(Elm327Ble)}),
+    automation.ApplyCall("request_poll()"),
+)
+
+
+async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     await ble_client.register_ble_node(var, config)

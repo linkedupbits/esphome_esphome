@@ -10,7 +10,7 @@ elm327_ble:
   characteristic_uuid: 0xFFE1
   command_timeout: 5s
   queries:
-    - name: lbc_group1
+    - name: ecu_group1
       request_id: 0x79B
       response_id: 0x7BB
       service: "2101"
@@ -20,3 +20,10 @@ text_sensor:
     elm327_ble_id: test_elm
     raw_response:
       name: Raw Response
+
+interval:
+  - interval: 5min
+    then:
+      - elm327_ble.poll: test_elm
+      - elm327_ble.poll:
+          id: test_elm

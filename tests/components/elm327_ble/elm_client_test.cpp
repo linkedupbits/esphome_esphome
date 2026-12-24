@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -7,73 +8,84 @@
 
 namespace esphome::elm327_ble::testing {
 
+static std::vector<uint8_t> frame(const char *line, uint16_t &id) {
+  std::array<uint8_t, 8> bytes{};
+  size_t count = 0;
+  EXPECT_TRUE(parse_frame_line(line, strlen(line), id, bytes, count)) << line;
+  return {bytes.begin(), bytes.begin() + count};
+}
+
 TEST(ParseFrameLine, SingleFrame) {
   uint16_t id;
-  std::vector<uint8_t> bytes;
-  ASSERT_TRUE(parse_frame_line("7BB037F2111", id, bytes));
+  EXPECT_EQ(frame("7BB037F2111", id), std::vector<uint8_t>({0x03, 0x7F, 0x21, 0x11}));
   EXPECT_EQ(id, 0x7BB);
-  EXPECT_EQ(bytes, std::vector<uint8_t>({0x03, 0x7F, 0x21, 0x11}));
 }
 
 TEST(ParseFrameLine, TolerantOfSpaces) {
   uint16_t id;
-  std::vector<uint8_t> bytes;
-  ASSERT_TRUE(parse_frame_line("7BB 03 7F 21 11", id, bytes));
+  EXPECT_EQ(frame("7BB 03 7F 21 11", id), std::vector<uint8_t>({0x03, 0x7F, 0x21, 0x11}));
   EXPECT_EQ(id, 0x7BB);
-  EXPECT_EQ(bytes, std::vector<uint8_t>({0x03, 0x7F, 0x21, 0x11}));
 }
 
 TEST(ParseFrameLine, RejectsNonFrameText) {
   uint16_t id;
-  std::vector<uint8_t> bytes;
-  EXPECT_FALSE(parse_frame_line("NO DATA", id, bytes));
-  EXPECT_FALSE(parse_frame_line("OK", id, bytes));
-  EXPECT_FALSE(parse_frame_line("", id, bytes));
-  EXPECT_FALSE(parse_frame_line("7BB0", id, bytes));  // odd-length data
+  std::array<uint8_t, 8> bytes;
+  size_t count;
+  for (const char *line : {"NO DATA", "OK", "", "7BB0", "7BB", "8BB0102", "7BB000102030405060708"})
+    EXPECT_FALSE(parse_frame_line(line, strlen(line), id, bytes, count)) << line;
 }
 
+static IsoTpAssembler::Result feed(IsoTpAssembler &a, uint16_t id, std::vector<uint8_t> data) {
+  return a.feed(id, {data.data(), data.size()});
+}
+
+static std::vector<uint8_t> message(const IsoTpAssembler &a) { return {a.message().begin(), a.message().end()}; }
+
 TEST(IsoTpAssemblerTest, SingleFrame) {
-  IsoTpAssembler asm_;
-  IsoTpMessage out;
-  // PCI 0x03 = single frame, 3 data bytes.
-  EXPECT_TRUE(asm_.feed(0x7BB, {0x03, 0x62, 0x01, 0x02}, out));
-  EXPECT_EQ(out.id, 0x7BB);
-  EXPECT_EQ(out.data, std::vector<uint8_t>({0x62, 0x01, 0x02}));
+  IsoTpAssembler a;
+  EXPECT_EQ(feed(a, 0x7BB, {0x03, 0x62, 0x01, 0x02}), IsoTpAssembler::Result::COMPLETE);
+  EXPECT_EQ(message(a), std::vector<uint8_t>({0x62, 0x01, 0x02}));
 }
 
 TEST(IsoTpAssemblerTest, MultiFrame) {
-  IsoTpAssembler asm_;
-  IsoTpMessage out;
-  // First frame: PCI 0x10, length 0x0A (10 bytes total), 6 bytes here.
-  EXPECT_FALSE(asm_.feed(0x7BB, {0x10, 0x0A, 0x61, 0x01, 0x02, 0x03, 0x04, 0x05}, out));
-  // Consecutive frame: PCI 0x21, remaining 4 bytes.
-  EXPECT_TRUE(asm_.feed(0x7BB, {0x21, 0x06, 0x07, 0x08, 0x09}, out));
-  EXPECT_EQ(out.id, 0x7BB);
-  EXPECT_EQ(out.data, std::vector<uint8_t>({0x61, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09}));
+  IsoTpAssembler a;
+  // First frame: 10 bytes in all, 6 here; then a consecutive frame with the other 4.
+  EXPECT_EQ(feed(a, 0x7BB, {0x10, 0x0A, 0x61, 0x01, 0x02, 0x03, 0x04, 0x05}), IsoTpAssembler::Result::PENDING);
+  EXPECT_EQ(feed(a, 0x7BB, {0x21, 0x06, 0x07, 0x08, 0x09}), IsoTpAssembler::Result::COMPLETE);
+  EXPECT_EQ(message(a), std::vector<uint8_t>({0x61, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09}));
 }
 
-TEST(IsoTpAssemblerTest, WrongEcuBreaksSequence) {
-  IsoTpAssembler asm_;
-  IsoTpMessage out;
-  EXPECT_FALSE(asm_.feed(0x7BB, {0x10, 0x0A, 0x61, 0x01, 0x02, 0x03, 0x04, 0x05}, out));
-  // A consecutive frame from a different id is ignored rather than corrupting the assembly.
-  EXPECT_FALSE(asm_.feed(0x743, {0x21, 0x99}, out));
-  EXPECT_TRUE(asm_.feed(0x7BB, {0x21, 0x06, 0x07, 0x08, 0x09}, out));
+TEST(IsoTpAssemblerTest, WrongEcuOrSequenceIsIgnored) {
+  IsoTpAssembler a;
+  EXPECT_EQ(feed(a, 0x7BB, {0x10, 0x0A, 0x61, 0x01, 0x02, 0x03, 0x04, 0x05}), IsoTpAssembler::Result::PENDING);
+  EXPECT_EQ(feed(a, 0x743, {0x21, 0x99}), IsoTpAssembler::Result::PENDING);
+  EXPECT_EQ(feed(a, 0x7BB, {0x21, 0x06, 0x07, 0x08, 0x09}), IsoTpAssembler::Result::COMPLETE);
+  // A sequence gap drops the message.
+  EXPECT_EQ(feed(a, 0x7BB, {0x10, 0x0A, 0x61, 0x01, 0x02, 0x03, 0x04, 0x05}), IsoTpAssembler::Result::PENDING);
+  EXPECT_EQ(feed(a, 0x7BB, {0x22, 0x06, 0x07, 0x08, 0x09}), IsoTpAssembler::Result::PENDING);
+  EXPECT_EQ(feed(a, 0x7BB, {0x21, 0x06, 0x07, 0x08, 0x09}), IsoTpAssembler::Result::PENDING);
+}
+
+TEST(IsoTpAssemblerTest, TooLongIsReported) {
+  IsoTpAssembler a;
+  EXPECT_EQ(feed(a, 0x7BB, {0x13, 0x00, 0x61, 0x01, 0x02, 0x03, 0x04, 0x05}), IsoTpAssembler::Result::TOO_LONG);
+  EXPECT_EQ(feed(a, 0x7BB, {0x21, 0x06}), IsoTpAssembler::Result::PENDING);
+}
+
+static std::vector<std::string> names(const ElmClient &client) {
+  std::vector<std::string> out;
+  for (const auto &q : client.queries())
+    out.emplace_back(q.name);
+  return out;
 }
 
 TEST(AddQueryTest, GroupsByEcuAndPutsGateFirst) {
   ElmClient client;
   EXPECT_TRUE(client.add_query({"b", 0x79B, 0x7BB, "2102"}));
   EXPECT_TRUE(client.add_query({"other", 0x797, 0x79A, "2103"}));
-  Query gate{"gate", 0x79B, 0x7BB, "2101"};
-  gate.gate = true;
-  EXPECT_TRUE(client.add_query(gate));
-
-  std::vector<std::string> order;
-  for (const auto &q : client.queries())
-    order.push_back(q.name);
-  // The two 0x79B queries stay adjacent, with the gate query moved to the front of that group.
-  EXPECT_EQ(order, std::vector<std::string>({"gate", "b", "other"}));
+  EXPECT_TRUE(client.add_query({"c", 0x79B, 0x7BB, "2104"}));
+  EXPECT_TRUE(client.add_query({"gate", 0x79B, 0x7BB, "2101", true}));
+  EXPECT_EQ(names(client), std::vector<std::string>({"gate", "b", "c", "other"}));
 }
 
 TEST(AddQueryTest, IgnoresDuplicateRequestAndService) {
@@ -83,29 +95,67 @@ TEST(AddQueryTest, IgnoresDuplicateRequestAndService) {
   EXPECT_EQ(client.queries().size(), 1u);
 }
 
-// Drives a full ELM327 session: init handshake, then one poll cycle with a positive reply.
-class ElmClientCycleTest : public ::testing::Test {
+// Drives a session the way the hub does; each callback can be told to disconnect the client.
+class ElmClientTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    client_.set_send([this](const std::string &s) {
-      sent_.push_back(s);
-      return true;
-    });
-    client_.set_on_result(
-        [this](const Query &q, const std::vector<uint8_t> &data) { results_.emplace_back(q.name, data); });
-    client_.set_on_error([this](const std::string &e) { errors_.push_back(e); });
+    this->client_.set_send(bind_method<&ElmClientTest::send_>(this));
+    this->client_.set_on_result(bind_method<&ElmClientTest::on_result_>(this));
+    this->client_.set_on_error(bind_method<&ElmClientTest::on_error_>(this));
+    this->client_.set_on_cycle_end(bind_method<&ElmClientTest::on_cycle_end_>(this));
+    this->client_.set_on_setup_failed(bind_method<&ElmClientTest::on_setup_failed_>(this));
   }
 
-  // Feeds one line followed by the '>' prompt, as the real adapter would.
-  void feed_line_(const std::string &line) {
-    std::string with_prompt = line + "\r>";
-    client_.on_rx(reinterpret_cast<const uint8_t *>(with_prompt.data()), with_prompt.size(), now_);
+  bool send_(const char *text, size_t len) {
+    EXPECT_EQ(text[len - 1], '\r');
+    this->sent_.emplace_back(text, len - 1);
+    return true;
+  }
+  void on_result_(const Query &q, std::span<const uint8_t> data) {
+    this->results_.emplace_back(q.name, std::vector<uint8_t>(data.begin(), data.end()));
+    if (this->disconnect_in_ == "result")
+      this->client_.on_disconnected();
+  }
+  void on_error_(bool /*routine*/, const char *message) { this->errors_.emplace_back(message); }
+  void on_cycle_end_(uint32_t replies) {
+    this->cycle_ends_.push_back(replies);
+    if (this->disconnect_in_ == "cycle_end")
+      this->client_.on_disconnected();
+  }
+  // The hub drops the link here.
+  void on_setup_failed_() {
+    this->setup_failures_++;
+    this->client_.on_disconnected();
   }
 
-  void finish_init_() {
-    client_.on_connected(now_);
-    for (size_t i = 0; i < sent_.size(); i++)
-      feed_line_("OK");
+  // One line and the '>' prompt, as the adapter sends them.
+  void reply_(const std::string &line) {
+    std::string text = line + "\r\r>";
+    this->client_.on_rx(reinterpret_cast<const uint8_t *>(text.data()), text.size(), this->now_);
+  }
+  void reply_ok_until_(const std::string &cmd) {
+    for (int i = 0; i < 20 && this->sent_.back() != cmd; i++)
+      this->reply_("OK");
+    ASSERT_EQ(this->sent_.back(), cmd);
+  }
+  // Connects and answers the set-up, then starts the first poll.
+  void connect_() {
+    this->client_.on_connected(this->now_);
+    this->reply_ok_until_("ATST64");
+    this->reply_("OK");
+    ASSERT_EQ(this->client_.state(), ElmClient::State::IDLE);
+    this->loop_();
+  }
+  void loop_(uint32_t advance_ms = 20) {
+    this->now_ += advance_ms;
+    this->client_.loop(this->now_);
+  }
+  bool saw_error_(const char *text) const {
+    for (const auto &e : this->errors_) {
+      if (e.find(text) != std::string::npos)
+        return true;
+    }
+    return false;
   }
 
   ElmClient client_;
@@ -113,69 +163,149 @@ class ElmClientCycleTest : public ::testing::Test {
   std::vector<std::string> sent_;
   std::vector<std::pair<std::string, std::vector<uint8_t>>> results_;
   std::vector<std::string> errors_;
+  std::vector<uint32_t> cycle_ends_;
+  std::string disconnect_in_;
+  int setup_failures_{0};
 };
 
-TEST_F(ElmClientCycleTest, PositiveReplyReachesResultCallback) {
-  ASSERT_TRUE(client_.add_query({"lbc", 0x79B, 0x7BB, "2101"}));
-  finish_init_();
-  ASSERT_EQ(client_.state(), ElmClient::State::IDLE);
+TEST_F(ElmClientTest, PollSendsQueriesThenEndsCycle) {
+  ASSERT_TRUE(this->client_.add_query({"ecu", 0x79B, 0x7BB, "2101"}));
+  this->connect_();
+  size_t first = this->sent_.size() - 1;
+  this->reply_ok_until_("2101");
+  EXPECT_EQ(std::vector<std::string>(this->sent_.begin() + first, this->sent_.end()),
+            std::vector<std::string>({"ATSH79B", "ATFCSH79B", "ATFCSD300000", "ATFCSM1", "ATCRA7BB", "2101"}));
+  this->reply_("7BB03620102");
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].first, "ecu");
+  EXPECT_EQ(this->results_[0].second, std::vector<uint8_t>({0x62, 0x01, 0x02}));
+  EXPECT_TRUE(this->cycle_ends_.empty());  // reported from loop(), not inside on_rx()
+  this->loop_();
+  EXPECT_EQ(this->cycle_ends_, std::vector<uint32_t>({1}));
 
-  sent_.clear();
-  client_.start_cycle(now_);
-  ASSERT_EQ(sent_.size(), 1u);
-  EXPECT_EQ(sent_[0], "ATSH79B\r");
-
-  // Each 'OK' advances the setup commands (ATSH, ATFCSH, ATFCSD300000, ATFCSM1, ATCRA) until the
-  // service query itself is sent.
-  while (sent_.back() != "2101\r")
-    feed_line_("OK");
-  ASSERT_EQ(sent_.size(), 6u);
-
-  feed_line_("7BB03620102");  // single frame (PCI 0x03), reply to the service query
-  ASSERT_EQ(results_.size(), 1u);
-  EXPECT_EQ(results_[0].first, "lbc");
-  EXPECT_EQ(results_[0].second, std::vector<uint8_t>({0x62, 0x01, 0x02}));
-  EXPECT_EQ(client_.state(), ElmClient::State::IDLE);
+  // The next poll keeps the headers the adapter already holds.
+  this->client_.request_poll();
+  this->loop_();
+  EXPECT_EQ(this->sent_.back(), "2101");
 }
 
-// A query registered after the BLE link is already up needs queue_ to grow to fit it; it must
-// not be silently dropped.
-TEST_F(ElmClientCycleTest, QueryAddedAfterConnectStillPolls) {
-  ASSERT_TRUE(client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
-  finish_init_();
-  ASSERT_EQ(client_.state(), ElmClient::State::IDLE);
-
-  ASSERT_TRUE(client_.add_query({"b", 0x797, 0x79A, "2201"}));
-
-  sent_.clear();
-  client_.start_cycle(now_);
-  while (sent_.size() < 12)
-    feed_line_("OK");
-  EXPECT_EQ(sent_[5], "2101\r");
-  EXPECT_EQ(sent_[11], "2201\r");
-
-  for (const auto &e : errors_)
-    EXPECT_EQ(e.find("dropped"), std::string::npos) << e;
+TEST_F(ElmClientTest, PollWithoutQueriesEndsAtOnce) {
+  this->connect_();
+  this->loop_();
+  EXPECT_EQ(this->cycle_ends_, std::vector<uint32_t>({0}));
 }
 
-TEST_F(ElmClientCycleTest, CanErrorSkipsRestOfThatEcu) {
-  ASSERT_TRUE(client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
-  ASSERT_TRUE(client_.add_query({"b", 0x79B, 0x7BB, "2102"}));
-  finish_init_();
-  sent_.clear();
+TEST_F(ElmClientTest, PositiveReplyIsCountedNegativeIsNot) {
+  ASSERT_TRUE(this->client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
+  ASSERT_TRUE(this->client_.add_query({"b", 0x797, 0x79A, "2201"}));
+  this->connect_();
+  this->reply_ok_until_("2101");
+  this->reply_("7BB037F2111");
+  EXPECT_TRUE(this->saw_error_("a: negative response, service 0x21 code 0x11"));
+  this->reply_ok_until_("2201");
+  this->reply_("79A03620102");
+  this->loop_();
+  EXPECT_EQ(this->cycle_ends_, std::vector<uint32_t>({1}));
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].first, "b");
+}
 
-  client_.start_cycle(now_);
-  while (sent_.back() != "2101\r")
-    feed_line_("OK");       // headers, up to the first query
-  feed_line_("CAN ERROR");  // reply to the first query ("a")
+TEST_F(ElmClientTest, QueryAddedWhileIdleStillPolls) {
+  ASSERT_TRUE(this->client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
+  this->connect_();
+  this->reply_ok_until_("2101");
+  this->reply_("NO DATA");
+  this->loop_();
+  ASSERT_TRUE(this->client_.add_query({"b", 0x797, 0x79A, "2201"}));
+  this->client_.request_poll();
+  this->loop_();
+  this->reply_ok_until_("2101");
+  this->reply_ok_until_("2201");
+  EXPECT_FALSE(this->saw_error_("dropped"));
+}
 
-  // The queued "2102" command for the same ECU is dropped; the cycle ends without sending it.
-  EXPECT_EQ(client_.state(), ElmClient::State::IDLE);
-  EXPECT_TRUE(results_.empty());
-  bool saw_skip_notice = false;
-  for (const auto &e : errors_)
-    saw_skip_notice |= e.find("skipped") != std::string::npos;
-  EXPECT_TRUE(saw_skip_notice);
+TEST_F(ElmClientTest, CanErrorSkipsRestOfThatEcu) {
+  ASSERT_TRUE(this->client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
+  ASSERT_TRUE(this->client_.add_query({"b", 0x79B, 0x7BB, "2102"}));
+  this->connect_();
+  this->reply_ok_until_("2101");
+  this->reply_("CAN ERROR");
+  EXPECT_EQ(this->client_.state(), ElmClient::State::IDLE);
+  EXPECT_EQ(this->sent_.back(), "2101");
+  EXPECT_TRUE(this->saw_error_("Skipped 1 queries to 0x79B"));
+  this->loop_();
+  EXPECT_EQ(this->cycle_ends_, std::vector<uint32_t>({0}));
+}
+
+TEST_F(ElmClientTest, GateWithoutReplySkipsItsEcu) {
+  ASSERT_TRUE(this->client_.add_query({"b", 0x79B, 0x7BB, "2102"}));
+  ASSERT_TRUE(this->client_.add_query({"gate", 0x79B, 0x7BB, "1003", true}));
+  ASSERT_TRUE(this->client_.add_query({"other", 0x797, 0x79A, "2201"}));
+  this->connect_();
+  this->reply_ok_until_("1003");
+  this->reply_("NO DATA");
+  this->reply_ok_until_("2201");
+  EXPECT_TRUE(this->saw_error_("Skipped 1 queries to 0x79B"));
+}
+
+TEST_F(ElmClientTest, TooLongReplyIsReportedAndDropped) {
+  ASSERT_TRUE(this->client_.add_query({"big", 0x79B, 0x7BB, "2101"}));
+  this->connect_();
+  this->reply_ok_until_("2101");
+  this->reply_("7BB1300610102030405");
+  EXPECT_TRUE(this->saw_error_("big: reply longer than 512 bytes"));
+  EXPECT_TRUE(this->results_.empty());
+}
+
+TEST_F(ElmClientTest, TimeoutEndsTheCycle) {
+  ASSERT_TRUE(this->client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
+  this->connect_();
+  this->loop_(5001);
+  EXPECT_TRUE(this->saw_error_("Timeout waiting for the prompt after 'ATSH79B'"));
+  EXPECT_EQ(this->client_.state(), ElmClient::State::IDLE);
+  this->loop_();
+  EXPECT_EQ(this->cycle_ends_, std::vector<uint32_t>({0}));
+}
+
+TEST_F(ElmClientTest, SetUpFailureIsRetriedThenReported) {
+  this->client_.on_connected(this->now_);
+  EXPECT_EQ(this->sent_.back(), "ATZ");
+  for (int i = 0; i < 60; i++)
+    this->loop_(1000);
+  size_t atz = 0;
+  for (const auto &s : this->sent_)
+    atz += s == "ATZ";
+  EXPECT_EQ(atz, 1u + ElmClient::MAX_INIT_RETRIES);
+  EXPECT_EQ(this->setup_failures_, 1);
+}
+
+TEST_F(ElmClientTest, DisconnectFromInsideCallbacksIsSafe) {
+  for (const char *where : {"result", "cycle_end"}) {
+    SCOPED_TRACE(where);
+    this->disconnect_in_ = where;
+    this->cycle_ends_.clear();
+    ElmClient fresh;
+    this->client_ = std::move(fresh);
+    this->SetUp();
+    ASSERT_TRUE(this->client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
+    ASSERT_TRUE(this->client_.add_query({"b", 0x79B, 0x7BB, "2102"}));
+    this->connect_();
+    this->reply_ok_until_("2101");
+    this->reply_("7BB03620102");
+    if (std::string(where) == "cycle_end") {
+      this->reply_("7BB03620102");
+      this->loop_();
+      EXPECT_EQ(this->cycle_ends_.size(), 1u);
+    }
+    size_t sent = this->sent_.size();
+    this->reply_("OK");
+    this->loop_();
+    this->loop_(6000);
+    EXPECT_EQ(this->client_.state(), ElmClient::State::DISCONNECTED);
+    EXPECT_EQ(this->sent_.size(), sent);
+    if (std::string(where) != "cycle_end")
+      EXPECT_TRUE(this->cycle_ends_.empty());
+  }
 }
 
 }  // namespace esphome::elm327_ble::testing
