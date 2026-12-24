@@ -3,12 +3,13 @@ import re
 from esphome import automation
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_NAME, CONF_SERVICE
+from esphome.const import CONF_NAME, CONF_SERVICE
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@linkedupbits"]
 DOMAIN = "elm327"
+IS_PLATFORM_COMPONENT = True
 
 CONF_ELM327_ID = "elm327_id"
 CONF_QUERIES = "queries"
@@ -20,7 +21,7 @@ CONF_COMMAND_TIMEOUT = "command_timeout"
 MAX_QUERY_NAME_LEN = 32
 
 elm327_ns = cg.esphome_ns.namespace("elm327")
-# The adapter driver; a connection component (elm327_ble) declares the class that carries its bytes.
+# The adapter driver; a platform (elm327_ble) declares the class that carries its bytes.
 Elm327 = elm327_ns.class_("Elm327", cg.Component)
 
 
@@ -43,9 +44,10 @@ QUERY_SCHEMA = cv.Schema(
     }
 )
 
-# For a connection component to extend; it adds its own ID and connection options.
+# For a platform to extend; it overrides the ID with its own class and adds its connection options.
 ELM327_SCHEMA = cv.Schema(
     {
+        cv.GenerateID(): cv.declare_id(Elm327),
         # Queries sent on each poll on top of what other components register; their replies are logged and
         # shown by the raw_response text sensor.
         cv.Optional(CONF_QUERIES, default=[]): cv.ensure_list(QUERY_SCHEMA),
@@ -83,9 +85,8 @@ automation.register_apply_action(
 )
 
 
-async def new_elm327(config: ConfigType) -> MockObj:
-    """Create and set up the driver a connection component's config declares."""
-    var = cg.new_Pvariable(config[CONF_ID])
+async def register_elm327(var: MockObj, config: ConfigType) -> None:
+    """Set up the driver a platform created."""
     await cg.register_component(var, config)
     cg.add(var.set_command_timeout(config[CONF_COMMAND_TIMEOUT]))
     for q in config[CONF_QUERIES]:
@@ -98,4 +99,3 @@ async def new_elm327(config: ConfigType) -> MockObj:
                 False,
             )
         )
-    return var
