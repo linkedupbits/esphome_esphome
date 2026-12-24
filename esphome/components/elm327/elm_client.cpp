@@ -131,6 +131,10 @@ size_t ElmClient::CommandQueue::remove_queries(const std::vector<Query> &queries
 }
 
 bool ElmClient::add_query(const Query &query) {
+  if (strlen(query.name) > Query::MAX_NAME_LEN) {
+    this->error_(false, "Query name longer than %zu characters, not added", Query::MAX_NAME_LEN);
+    return false;
+  }
   if (this->state_ == State::RUNNING) {
     // Queued commands hold query indexes, which an insert would shift
     this->error_(false, "Query %s not added: a poll is running", query.name);

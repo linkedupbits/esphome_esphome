@@ -14,6 +14,8 @@
 namespace esphome::elm327 {
 
 struct Query {
+  // The raw_response buffer is sized from this; longer names are refused by ElmClient::add_query().
+  static constexpr size_t MAX_NAME_LEN = 32;
   const char *name;      // a string literal: it is stored, not copied
   uint16_t request_id;   // CAN id the request goes to, e.g. 0x7E0
   uint16_t response_id;  // e.g. 0x7E8

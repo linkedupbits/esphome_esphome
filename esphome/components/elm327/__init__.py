@@ -16,6 +16,9 @@ CONF_REQUEST_ID = "request_id"
 CONF_RESPONSE_ID = "response_id"
 CONF_COMMAND_TIMEOUT = "command_timeout"
 
+# Matches Query::MAX_NAME_LEN in elm_client.h, which sizes the raw_response buffer.
+MAX_QUERY_NAME_LEN = 32
+
 elm327_ns = cg.esphome_ns.namespace("elm327")
 # The adapter driver; a connection component (elm327_ble) declares the class that carries its bytes.
 Elm327 = elm327_ns.class_("Elm327", cg.Component)
@@ -31,7 +34,9 @@ def hex_service(value: str) -> str:
 
 QUERY_SCHEMA = cv.Schema(
     {
-        cv.Required(CONF_NAME): cv.string_strict,
+        cv.Required(CONF_NAME): cv.All(
+            cv.string_strict, cv.Length(max=MAX_QUERY_NAME_LEN)
+        ),
         cv.Required(CONF_REQUEST_ID): cv.int_range(min=0, max=0x7FF),
         cv.Required(CONF_RESPONSE_ID): cv.int_range(min=0, max=0x7FF),
         cv.Required(CONF_SERVICE): hex_service,

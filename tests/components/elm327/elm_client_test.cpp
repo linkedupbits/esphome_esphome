@@ -95,6 +95,16 @@ TEST(AddQueryTest, IgnoresDuplicateRequestAndService) {
   EXPECT_EQ(client.queries().size(), 1u);
 }
 
+TEST(AddQueryTest, RejectsLongName) {
+  ElmClient client;
+  // 33 characters: one more than Query::MAX_NAME_LEN
+  EXPECT_FALSE(client.add_query({"abcdefghijklmnopqrstuvwxyz0123456", 0x79B, 0x7BB, "2101"}));
+  EXPECT_EQ(client.queries().size(), 0u);
+  // 32 characters is still accepted
+  EXPECT_TRUE(client.add_query({"abcdefghijklmnopqrstuvwxyz012345", 0x79B, 0x7BB, "2101"}));
+  EXPECT_EQ(client.queries().size(), 1u);
+}
+
 // Drives a session the way the hub does; each callback can be told to disconnect the client.
 class ElmClientTest : public ::testing::Test {
  protected:

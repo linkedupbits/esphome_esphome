@@ -3,7 +3,6 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
-#include <algorithm>
 #include <cinttypes>
 #include <cstring>
 
@@ -18,12 +17,8 @@ void Elm327::setup() {
   this->client_.set_on_cycle_end(bind_method<&Elm327::on_cycle_end_>(this));
   this->client_.set_on_setup_failed(bind_method<&Elm327::on_setup_failed_>(this));
 #ifdef USE_TEXT_SENSOR
-  if (this->raw_response_text_sensor_ != nullptr) {
-    size_t name_len = 0;
-    for (const auto &q : this->client_.queries())
-      name_len = std::max(name_len, strlen(q.name));
-    this->raw_buf_ = std::make_unique<char[]>(name_len + 1 + IsoTpAssembler::MAX_MESSAGE_SIZE * 2 + 1);
-  }
+  if (this->raw_response_text_sensor_ != nullptr)
+    this->raw_buf_ = std::make_unique<char[]>(Query::MAX_NAME_LEN + 1 + IsoTpAssembler::MAX_MESSAGE_SIZE * 2 + 1);
 #endif
 }
 
