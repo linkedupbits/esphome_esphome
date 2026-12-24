@@ -117,6 +117,14 @@ class ElmClientTest : public ::testing::Test {
       this->client_.on_disconnected();
   }
   void on_error_(bool /*routine*/, const char *message) { this->errors_.emplace_back(message); }
+  void on_reply_(const char *reply) {
+    this->replies_.emplace_back(reply == nullptr ? "<none>" : reply);
+    if (this->disconnect_in_ == "reply")
+      this->client_.on_disconnected();
+  }
+  bool command_(const char *command) {
+    return this->client_.send_command(command, bind_method<&ElmClientTest::on_reply_>(this));
+  }
   void on_cycle_end_(uint32_t replies) {
     this->cycle_ends_.push_back(replies);
     if (this->disconnect_in_ == "cycle_end")
@@ -144,6 +152,7 @@ class ElmClientTest : public ::testing::Test {
     this->reply_ok_until_("ATST64");
     this->reply_("OK");
     ASSERT_EQ(this->client_.state(), ElmClient::State::IDLE);
+    this->client_.request_poll();
     this->loop_();
   }
   void loop_(uint32_t advance_ms = 20) {
@@ -164,6 +173,7 @@ class ElmClientTest : public ::testing::Test {
   std::vector<std::pair<std::string, std::vector<uint8_t>>> results_;
   std::vector<std::string> errors_;
   std::vector<uint32_t> cycle_ends_;
+  std::vector<std::string> replies_;
   std::string disconnect_in_;
   int setup_failures_{0};
 };
@@ -306,6 +316,67 @@ TEST_F(ElmClientTest, DisconnectFromInsideCallbacksIsSafe) {
     if (std::string(where) != "cycle_end")
       EXPECT_TRUE(this->cycle_ends_.empty());
   }
+}
+
+TEST_F(ElmClientTest, CommandRunsBeforeThePollAndHeadersAreSetAgain) {
+  ASSERT_TRUE(this->client_.add_query({"ecu", 0x79B, 0x7BB, "2101"}));
+  this->connect_();
+  this->reply_ok_until_("2101");
+  this->reply_("NO DATA");
+  this->loop_();
+  this->client_.request_poll();
+  EXPECT_TRUE(this->command_("ATRV"));
+  EXPECT_FALSE(this->command_("ATI"));  // one at a time
+  this->loop_();
+  EXPECT_EQ(this->sent_.back(), "ATRV");
+  this->reply_("12.6V");
+  EXPECT_EQ(this->replies_, std::vector<std::string>({"12.6V"}));
+  this->loop_();
+  EXPECT_EQ(this->sent_.back(), "ATSH79B");
+}
+
+TEST_F(ElmClientTest, CommandBeforeConnectingWaitsForSetUp) {
+  EXPECT_FALSE(this->command_("AT THIS IS FAR TOO LONG TO SEND"));
+  EXPECT_TRUE(this->command_("ATRV"));
+  this->client_.on_connected(this->now_);
+  this->reply_ok_until_("ATST64");
+  this->reply_("OK");
+  this->loop_();
+  EXPECT_EQ(this->sent_.back(), "ATRV");
+  EXPECT_TRUE(this->replies_.empty());
+}
+
+TEST_F(ElmClientTest, UnansweredCommandIsReportedOnce) {
+  for (const char *how : {"timeout", "disconnect"}) {
+    SCOPED_TRACE(how);
+    this->replies_.clear();
+    this->client_.on_connected(this->now_);
+    this->reply_ok_until_("ATST64");
+    this->reply_("OK");
+    ASSERT_TRUE(this->command_("ATRV"));
+    this->loop_();
+    if (std::string(how) == "timeout") {
+      this->loop_(5001);
+    } else {
+      this->client_.on_disconnected();
+    }
+    this->loop_();
+    EXPECT_EQ(this->replies_, std::vector<std::string>({"<none>"}));
+  }
+}
+
+TEST_F(ElmClientTest, DisconnectFromTheReplyCallbackIsSafe) {
+  this->disconnect_in_ = "reply";
+  ASSERT_TRUE(this->command_("ATRV"));
+  this->client_.on_connected(this->now_);
+  this->reply_ok_until_("ATST64");
+  this->reply_("OK");
+  this->loop_();
+  this->reply_("12.6V");
+  size_t sent = this->sent_.size();
+  this->loop_(6000);
+  EXPECT_EQ(this->client_.state(), ElmClient::State::DISCONNECTED);
+  EXPECT_EQ(this->sent_.size(), sent);
 }
 
 }  // namespace esphome::elm327_ble::testing

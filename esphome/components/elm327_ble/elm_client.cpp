@@ -159,7 +159,6 @@ bool ElmClient::add_query(const Query &query) {
 void ElmClient::on_connected(uint32_t now) {
   this->transport_up_ = true;
   this->init_retries_ = 0;
-  this->poll_wanted_ = true;
   this->start_init_(now);
 }
 
@@ -167,6 +166,31 @@ void ElmClient::on_disconnected() {
   this->transport_up_ = false;
   this->stop_(State::DISCONNECTED);
   this->cycle_running_ = false;
+  this->finish_command_(nullptr);
+}
+
+bool ElmClient::send_command(const char *command, ReplyFn done) {
+  if (this->command_ != nullptr || strlen(command) >= CMD_SIZE)
+    return false;
+  this->command_ = command;
+  this->command_done_ = done;
+  return true;
+}
+
+void ElmClient::finish_command_(const char *reply) {
+  if (this->command_ == nullptr)
+    return;
+  this->command_ = nullptr;  // first: the callback may send the next one
+  if (this->command_done_.is_set())
+    this->command_done_.invoke(reply);
+}
+
+// Gives up on the command just sent.
+void ElmClient::abort_(State state) {
+  bool own = this->cur_kind_ == Cmd::USER;
+  this->stop_(state);
+  if (own)
+    this->finish_command_(nullptr);
 }
 
 void ElmClient::on_rx(const uint8_t *data, size_t len, uint32_t now) {
@@ -188,7 +212,7 @@ void ElmClient::on_rx(const uint8_t *data, size_t len, uint32_t now) {
 void ElmClient::loop(uint32_t now) {
   if (this->waiting_ && now - this->sent_at_ > this->timeout_ms_) {
     this->error_(false, "Timeout waiting for the prompt after '%s'", this->cur_cmd_);
-    this->stop_(this->state_ == State::INIT ? State::DISCONNECTED : State::IDLE);
+    this->abort_(this->state_ == State::INIT ? State::DISCONNECTED : State::IDLE);
   }
   if (this->transport_up_ && this->state_ == State::DISCONNECTED && now - this->init_at_ > INIT_RETRY_MS) {
     if (this->init_retries_ >= MAX_INIT_RETRIES) {
@@ -206,7 +230,7 @@ void ElmClient::loop(uint32_t now) {
   this->step_(now);
 }
 
-// Once the adapter is idle: reports the end of a poll, or starts the requested one.
+// Once the adapter is idle: reports the end of a poll, or sends a waiting command, or starts the requested poll.
 void ElmClient::step_(uint32_t now) {
   if (this->state_ != State::IDLE)
     return;
@@ -214,6 +238,13 @@ void ElmClient::step_(uint32_t now) {
     this->cycle_running_ = false;
     if (this->on_cycle_end_.is_set())
       this->on_cycle_end_.invoke(this->replies_);
+  } else if (this->command_ != nullptr) {
+    this->queue_.ensure_capacity(1);
+    this->queue_.clear();
+    this->queue_.push_back({Cmd::USER, 0});
+    this->reply_[0] = '\0';
+    this->state_ = State::RUNNING;
+    this->send_next_(now);
   } else if (this->poll_wanted_) {
     this->poll_wanted_ = false;
     this->cycle_running_ = true;
@@ -290,6 +321,9 @@ size_t ElmClient::format_(const Item &item, char *buf) const {
     case Cmd::RX_FILTER:
       n = snprintf(buf, CMD_SIZE, "ATCRA%03X", item.arg);
       break;
+    case Cmd::USER:
+      n = snprintf(buf, CMD_SIZE, "%s", this->command_);
+      break;
     case Cmd::QUERY:
       n = snprintf(buf, CMD_SIZE, "%s", this->queries_[item.arg].service);
       break;
@@ -327,6 +361,11 @@ void ElmClient::flush_line_() {
 void ElmClient::on_line_(const char *line, size_t len) {
   if (!this->waiting_)
     return;
+  if (this->cur_kind_ == Cmd::USER) {
+    memcpy(this->reply_, line, len);
+    this->reply_[len] = '\0';
+    return;
+  }
   if (this->cur_kind_ == Cmd::QUERY) {
     uint16_t id;
     std::array<uint8_t, 8> bytes;
@@ -390,11 +429,15 @@ void ElmClient::on_prompt_(uint32_t now) {
     this->on_result_.invoke(query, this->asm_.message());
   if (this->state_ != state)
     return;  // the result callback disconnected
-  if (this->queue_.empty()) {
-    this->state_ = State::IDLE;
+  if (!this->queue_.empty()) {
+    this->send_next_(now);
     return;
   }
-  this->send_next_(now);
+  this->state_ = State::IDLE;
+  if (this->cur_kind_ == Cmd::USER) {
+    this->cur_req_ = this->cur_resp_ = NO_ID;  // the command may have changed the headers
+    this->finish_command_(this->reply_);
+  }
 }
 
 void ElmClient::end_query_() {
@@ -427,7 +470,7 @@ void ElmClient::send_next_(uint32_t now) {
   out[len] = '\r';
   if (!this->send_.is_set() || !this->send_.invoke(out, len + 1)) {
     this->error_(false, "Send failed for '%s'", this->cur_cmd_);
-    this->stop_(this->state_ == State::INIT ? State::DISCONNECTED : State::IDLE);
+    this->abort_(this->state_ == State::INIT ? State::DISCONNECTED : State::IDLE);
   }
 }
 

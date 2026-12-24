@@ -55,6 +55,8 @@ class Elm327Ble final : public PollingComponent, public ble_client::BLEClientNod
 #endif
   // Polls as soon as the adapter is idle, or right after the next connection's set-up.
   void request_poll() { this->client_.request_poll(); }
+  // Sends an AT command (e.g. "ATRV"); see ElmClient::send_command().
+  bool send_command(const char *command, ElmClient::ReplyFn done) { return this->client_.send_command(command, done); }
   // Connects to the adapter, or disconnects and stays away. Safe to call from any of the callbacks above.
   void set_link_enabled(bool enabled);
   // Connected, set up, and not polling.

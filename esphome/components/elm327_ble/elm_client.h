@@ -59,6 +59,9 @@ class ElmClient {
   // A poll ended: all queries done, or cut short by a timeout. Not called for a poll a disconnection ended.
   using CycleEndFn = InstanceCallback<void(uint32_t replies)>;
   using SetupFailedFn = InstanceCallback<void()>;
+  // The last line of the adapter's answer to send_command(), e.g. "12.6V", "OK" or "?"; "" for no line, nullptr
+  // when no answer came (timeout, send failure or disconnection).
+  using ReplyFn = InstanceCallback<void(const char *reply)>;
 
   static constexpr uint32_t INIT_RETRY_MS = 10000;
   static constexpr uint8_t MAX_INIT_RETRIES = 3;
@@ -76,18 +79,22 @@ class ElmClient {
   bool add_query(const Query &query);
   const std::vector<Query> &queries() const { return this->queries_; }
   State state() const { return this->state_; }
-  // The transport is up: sets the adapter up, then polls once.
+  // The transport is up: sets the adapter up.
   void on_connected(uint32_t now);
   // The transport is down: drops whatever was running.
   void on_disconnected();
   // Polls once the adapter is idle (now, or after the set-up or the next connection).
   void request_poll() { this->poll_wanted_ = true; }
+  // Sends one command of your own once the adapter is idle, before any requested poll. `command` must be a string
+  // literal, without '\r'; it must not change the settings in INIT_COMMANDS. Returns false when a command is still
+  // unanswered or this one is too long. `done` is then called exactly once.
+  bool send_command(const char *command, ReplyFn done);
   void on_rx(const uint8_t *data, size_t len, uint32_t now);
   // Call from the main loop: timeouts, set-up retries, and the start and end of a poll.
   void loop(uint32_t now);
 
  protected:
-  enum class Cmd : uint8_t { INIT, SET_HEADER, FC_HEADER, FC_DATA, FC_MODE, RX_FILTER, QUERY };
+  enum class Cmd : uint8_t { INIT, SET_HEADER, FC_HEADER, FC_DATA, FC_MODE, RX_FILTER, QUERY, USER };
   struct Item {
     Cmd cmd;
     uint16_t arg;  // INIT: index, QUERY: query index, SET_HEADER/FC_HEADER/RX_FILTER: CAN id
@@ -132,12 +139,16 @@ class ElmClient {
   void stop_(State state);
   void send_next_(uint32_t now);
   void step_(uint32_t now);
+  void abort_(State state);
+  void finish_command_(const char *reply);
 
   SendFn send_{};
   ResultFn on_result_{};
   ErrorFn on_error_{};
   CycleEndFn on_cycle_end_{};
   SetupFailedFn on_setup_failed_{};
+  ReplyFn command_done_{};
+  const char *command_{nullptr};  // of send_command(), until answered
   std::vector<Query> queries_;
   CommandQueue queue_;
   IsoTpAssembler asm_;
@@ -152,6 +163,7 @@ class ElmClient {
   uint16_t cur_resp_{NO_ID};
   char line_[LINE_SIZE];
   char cur_cmd_[CMD_SIZE];
+  char reply_[LINE_SIZE + 1];  // to send_command()
   State state_{State::DISCONNECTED};
   Cmd cur_kind_{Cmd::INIT};
   uint8_t init_retries_{0};
