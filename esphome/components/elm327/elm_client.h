@@ -85,11 +85,15 @@ class ElmClient {
   void on_connected(uint32_t now);
   // The transport is down: drops whatever was running.
   void on_disconnected();
-  // Polls once the adapter is idle (now, or after the set-up or the next connection).
-  void request_poll() { this->poll_wanted_ = true; }
+  // Polls once the adapter is idle; forgotten if the link drops first. Returns false when the link is down.
+  bool request_poll() {
+    if (this->transport_up_)
+      this->poll_wanted_ = true;
+    return this->transport_up_;
+  }
   // Sends one command of your own once the adapter is idle, before any requested poll. `command` must be a string
   // literal, without '\r'; it must not change the settings in INIT_COMMANDS. Returns false when a command is still
-  // unanswered or this one is too long. `done` is then called exactly once.
+  // unanswered, this one is too long or the link is down. Otherwise `done` is called exactly once.
   bool send_command(const char *command, ReplyFn done);
   void on_rx(const uint8_t *data, size_t len, uint32_t now);
   // Call from the main loop: timeouts, set-up retries, and the start and end of a poll.

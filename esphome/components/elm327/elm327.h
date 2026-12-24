@@ -45,13 +45,16 @@ class Elm327 : public Component {
   // The link to a connected adapter ended, lost or dropped by set_link_enabled(false).
   template<typename F> void add_disconnect_callback(F &&cb) { this->disconnect_callbacks_.add(std::forward<F>(cb)); }
 #endif
-  // Polls as soon as the adapter is idle, or right after the next connection's set-up.
-  void request_poll() { this->client_.request_poll(); }
+  // Polls as soon as the adapter is idle. A request made while disconnected is refused (returns false): ask again
+  // when is_connected(). One still waiting when the link drops is forgotten.
+  bool request_poll() { return this->client_.request_poll(); }
   // Sends an AT command (e.g. "ATRV"); see ElmClient::send_command().
   bool send_command(const char *command, ElmClient::ReplyFn done) { return this->client_.send_command(command, done); }
   // Connects to the adapter, or disconnects and stays away; a connection with nothing to drop ignores it. Safe to
   // call from any of the callbacks above.
   virtual void set_link_enabled(bool enabled) {}
+  // The link is up, though the set-up may still be running; is_ready() also needs it done and the adapter idle.
+  bool is_connected() const { return this->link_up_; }
   // Connected, set up, and not polling.
   bool is_ready() const { return this->link_up_ && this->client_.state() == ElmClient::State::IDLE; }
 

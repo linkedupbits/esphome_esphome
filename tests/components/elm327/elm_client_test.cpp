@@ -345,15 +345,33 @@ TEST_F(ElmClientTest, CommandRunsBeforeThePollAndHeadersAreSetAgain) {
   EXPECT_EQ(this->sent_.back(), "ATSH79B");
 }
 
-TEST_F(ElmClientTest, CommandBeforeConnectingWaitsForSetUp) {
-  EXPECT_FALSE(this->command_("AT THIS IS FAR TOO LONG TO SEND"));
-  EXPECT_TRUE(this->command_("ATRV"));
+TEST_F(ElmClientTest, CommandWhileDisconnectedIsRefused) {
+  EXPECT_FALSE(this->command_("ATRV"));
   this->client_.on_connected(this->now_);
+  EXPECT_FALSE(this->command_("AT THIS IS FAR TOO LONG TO SEND"));
   this->reply_ok_until_("ATST64");
   this->reply_("OK");
   this->loop_();
-  EXPECT_EQ(this->sent_.back(), "ATRV");
+  EXPECT_EQ(this->sent_.back(), "ATST64");
   EXPECT_TRUE(this->replies_.empty());
+}
+
+TEST_F(ElmClientTest, PollRequestedBeforeDisconnectIsDropped) {
+  ASSERT_TRUE(this->client_.add_query({"ecu", 0x79B, 0x7BB, "2101"}));
+  this->connect_();
+  this->reply_ok_until_("2101");
+  this->reply_("NO DATA");
+  this->loop_();
+  EXPECT_TRUE(this->client_.request_poll());
+  this->client_.on_disconnected();
+  EXPECT_FALSE(this->client_.request_poll());
+  this->client_.on_connected(this->now_);
+  this->reply_ok_until_("ATST64");
+  this->reply_("OK");
+  size_t sent = this->sent_.size();
+  this->loop_();
+  this->loop_();
+  EXPECT_EQ(this->sent_.size(), sent);
 }
 
 TEST_F(ElmClientTest, UnansweredCommandIsReportedOnce) {
@@ -377,8 +395,8 @@ TEST_F(ElmClientTest, UnansweredCommandIsReportedOnce) {
 
 TEST_F(ElmClientTest, DisconnectFromTheReplyCallbackIsSafe) {
   this->disconnect_in_ = "reply";
-  ASSERT_TRUE(this->command_("ATRV"));
   this->client_.on_connected(this->now_);
+  ASSERT_TRUE(this->command_("ATRV"));
   this->reply_ok_until_("ATST64");
   this->reply_("OK");
   this->loop_();

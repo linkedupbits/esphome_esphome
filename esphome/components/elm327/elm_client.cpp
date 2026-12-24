@@ -170,11 +170,12 @@ void ElmClient::on_disconnected() {
   this->transport_up_ = false;
   this->stop_(State::DISCONNECTED);
   this->cycle_running_ = false;
+  this->poll_wanted_ = false;
   this->finish_command_(nullptr);
 }
 
 bool ElmClient::send_command(const char *command, ReplyFn done) {
-  if (this->command_ != nullptr || strlen(command) >= CMD_SIZE)
+  if (!this->transport_up_ || this->command_ != nullptr || strlen(command) >= CMD_SIZE)
     return false;
   this->command_ = command;
   this->command_done_ = done;
