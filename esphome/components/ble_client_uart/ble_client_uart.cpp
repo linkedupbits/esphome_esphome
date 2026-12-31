@@ -30,7 +30,7 @@ void BLEClientUART::write_array(const uint8_t *data, size_t len) {
     ESP_LOGW(TAG, "Not connected, %zu bytes dropped", len);
     return;
   }
-  this->debug_tx_(data, len);
+  this->debug_bytes_(uart::UART_DIRECTION_TX, data, len);
   while (len > 0) {
     const size_t chunk = std::min(len, MAX_WRITE_SIZE);
     if (!this->parent()->write_char(this->write_handle_, data, chunk, this->write_type_))
