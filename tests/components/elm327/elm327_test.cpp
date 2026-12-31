@@ -154,4 +154,13 @@ TEST_F(Elm327Test, LinkDroppedInACallbackEndsThePoll) {
   EXPECT_EQ(this->disconnects_, 1);
 }
 
+TEST_F(Elm327Test, RestartDuringPollEndsItAndSetsUpAgain) {
+  this->poll_up_to_query_();
+  this->reply_("ELM327 v1.5");
+  EXPECT_EQ(this->cycle_ends_, std::vector<uint32_t>({0}));
+  EXPECT_EQ(this->disconnects_, 0);
+  this->answer_setup_();
+  EXPECT_TRUE(this->elm_.is_ready());
+}
+
 }  // namespace esphome::elm327::testing

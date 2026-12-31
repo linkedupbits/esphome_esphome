@@ -19,6 +19,8 @@ static constexpr const char *const ELM_ERRORS[] = {"NO DATA",           "CAN ERR
                                                    "UNABLE TO CONNECT", "ERROR"};
 static constexpr const char *NO_DATA = ELM_ERRORS[0];
 static constexpr const char *CAN_ERROR = ELM_ERRORS[1];
+// The adapter prints this and its version when it starts, and in answer to ATZ and ATI.
+static constexpr const char *BANNER = "ELM327";
 static constexpr const char *REJECTED = "rejected by the adapter";
 
 bool parse_frame_line(const char *line, size_t len, uint16_t &id, std::array<uint8_t, 8> &bytes, size_t &count) {
@@ -178,7 +180,7 @@ void ElmClient::finish_command_(const char *reply) {
 
 // Gives up on the command just sent.
 void ElmClient::abort_(State state) {
-  bool own = this->cur_kind_ == Cmd::USER;
+  bool own = this->waiting_ && this->cur_kind_ == Cmd::USER;
   this->stop_(state);
   if (own)
     this->finish_command_(nullptr);
@@ -323,6 +325,11 @@ void ElmClient::on_line_(char *line, size_t len) {
     line++;
     len--;
   }
+  if (strstr(line, BANNER) != nullptr &&
+      (!this->waiting_ || (strcmp(this->cur_cmd_, "ATZ") != 0 && strcmp(this->cur_cmd_, "ATI") != 0))) {
+    this->restarted_ = true;
+    return;
+  }
   if (len == 0 || !this->waiting_)
     return;
   if (this->cur_kind_ == Cmd::USER) {
@@ -358,7 +365,24 @@ void ElmClient::on_line_(char *line, size_t len) {
   }
 }
 
+// The adapter lost its settings: ends whatever was running and sets it up again. The UART may not notice a restart.
+void ElmClient::on_restart_(uint32_t now) {
+  this->error_(false, "Adapter restarted, setting it up again");
+  this->abort_(State::DISCONNECTED);
+  if (this->cycle_running_) {
+    this->cycle_running_ = false;
+    if (this->on_cycle_end_.is_set())
+      this->on_cycle_end_.invoke(this->replies_);
+  }
+  if (this->transport_up_)  // unless a callback disconnected
+    this->start_init_(now);
+}
+
 void ElmClient::on_prompt_(uint32_t now) {
+  if (this->restarted_) {
+    this->on_restart_(now);
+    return;
+  }
   if (!this->waiting_)
     return;  // a stray prompt
   this->waiting_ = false;
@@ -414,6 +438,7 @@ void ElmClient::end_query_() {
 void ElmClient::stop_(State state) {
   this->queue_.clear();
   this->waiting_ = false;
+  this->restarted_ = false;
   this->line_.reset();
   this->end_query_();
   this->cur_req_ = this->cur_resp_ = NO_ID;

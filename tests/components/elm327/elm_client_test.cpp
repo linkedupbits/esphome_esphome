@@ -420,4 +420,43 @@ TEST_F(ElmClientTest, DisconnectFromTheReplyCallbackIsSafe) {
   EXPECT_EQ(this->sent_.size(), sent);
 }
 
+TEST_F(ElmClientTest, RestartedAdapterIsSetUpAgain) {
+  ASSERT_TRUE(this->client_.add_query({"ecu", 0x79B, 0x7BB, "2101"}));
+  this->connect_();
+  this->reply_ok_until_("2101");
+  this->reply_("NO DATA");
+  this->loop_();
+  this->reply_("ELM327 v1.5");
+  EXPECT_EQ(this->sent_.back(), "ATZ");
+  this->reply_("ELM327 v1.5");  // the answer to ATZ is no restart
+  EXPECT_EQ(this->sent_.back(), "ATE0");
+  EXPECT_TRUE(this->client_.request_poll());
+  this->reply_ok_until_("ATST64");
+  this->reply_("OK");
+  this->loop_();
+  EXPECT_EQ(this->sent_.back(), "ATSH79B");  // the header is sent again
+}
+
+TEST_F(ElmClientTest, RestartDuringCommandReportsNoAnswer) {
+  this->client_.on_connected(this->now_);
+  this->reply_ok_until_("ATST64");
+  this->reply_("OK");
+  ASSERT_TRUE(this->command_("ATRV"));
+  this->loop_();
+  this->reply_("ELM327 v1.5");
+  EXPECT_EQ(this->replies_, std::vector<std::string>({"<none>"}));
+  EXPECT_EQ(this->sent_.back(), "ATZ");
+}
+
+TEST_F(ElmClientTest, BannerInAnswerToATIIsNoRestart) {
+  this->client_.on_connected(this->now_);
+  this->reply_ok_until_("ATST64");
+  this->reply_("OK");
+  ASSERT_TRUE(this->command_("ATI"));
+  this->loop_();
+  this->reply_("ELM327 v1.5");
+  EXPECT_EQ(this->replies_, std::vector<std::string>({"ELM327 v1.5"}));
+  EXPECT_EQ(this->sent_.back(), "ATI");
+}
+
 }  // namespace esphome::elm327::testing

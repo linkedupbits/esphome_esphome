@@ -136,6 +136,7 @@ class ElmClient {
   void error_(bool routine, const char *format, ...) __attribute__((format(printf, 3, 4)));
   void on_line_(char *line, size_t len);
   void on_prompt_(uint32_t now);
+  void on_restart_(uint32_t now);
   void end_query_();
   void stop_(State state);
   void send_next_(uint32_t now);
@@ -169,6 +170,7 @@ class ElmClient {
   bool poll_wanted_{false};
   bool cycle_running_{false};  // its end is still to be reported
   bool waiting_{false};
+  bool restarted_{false};  // its banner came unasked; the prompt after it is still to come
   bool have_msg_{false};
 };
 
