@@ -1,0 +1,127 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+time:
+  - platform: sntp
+    id: test_time
+
+elm327:
+  id: test_elm
+  uart_id: uart_bus
+
+nissan_leaf_obd:
+  id: test_leaf
+  elm327_id: test_elm
+  update_interval: 60s
+  active_voltage: 12.9V
+  parked_check_interval: 10min
+  return_after: 15min
+  restore_values: true
+
+interval:
+  - interval: 60min
+    then:
+      - nissan_leaf_obd.poll: test_leaf
+
+sensor:
+  - platform: nissan_leaf_obd
+    nissan_leaf_obd_id: test_leaf
+    adapter_voltage:
+      name: Adapter Voltage
+    state_of_charge:
+      name: State of Charge
+    battery_health:
+      name: Battery Health
+    battery_capacity:
+      name: Battery Capacity
+    battery_voltage:
+      name: Battery Voltage
+    battery_current_1:
+      name: Battery Current 1
+    battery_current_2:
+      name: Battery Current 2
+    cell_voltage_min:
+      name: Cell Voltage Min
+    cell_voltage_max:
+      name: Cell Voltage Max
+    cell_voltage_average:
+      name: Cell Voltage Average
+    cell_voltage_spread:
+      name: Cell Voltage Spread
+    cell_min_number:
+      name: Cell Min Number
+    cell_max_number:
+      name: Cell Max Number
+    balancing_cells:
+      name: Balancing Cells
+    pack_temperature_1:
+      name: Pack Temperature 1
+    pack_temperature_2:
+      name: Pack Temperature 2
+    pack_temperature_3:
+      name: Pack Temperature 3
+    pack_temperature_4:
+      name: Pack Temperature 4
+    module_1_voltage:
+      name: Module 1 Voltage
+    module_24_voltage:
+      name: Module 24 Voltage
+    bat_12v_voltage:
+      name: 12V Battery Voltage
+    bat_12v_current:
+      name: 12V Battery Current
+    quick_charges:
+      name: Quick Charges
+    l1_l2_charges:
+      name: Normal Charges
+    ambient_temperature:
+      name: Ambient Temperature
+    estimated_ac_power:
+      name: Estimated AC Power
+    estimated_ptc_power:
+      name: Estimated PTC Power
+    aux_power:
+      name: Aux Power
+    ac_power:
+      name: AC Power
+    rpm:
+      name: Motor RPM
+    obc_out_power:
+      name: OBC Output Power
+    motor_power:
+      name: Motor Power
+    speed:
+      name: Speed
+    odometer:
+      name: Odometer
+    tyre_pressure_front_right:
+      name: Tyre Pressure Front Right
+    tyre_pressure_front_left:
+      name: Tyre Pressure Front Left
+    tyre_pressure_rear_right:
+      name: Tyre Pressure Rear Right
+    tyre_pressure_rear_left:
+      name: Tyre Pressure Rear Left
+
+binary_sensor:
+  - platform: nissan_leaf_obd
+    nissan_leaf_obd_id: test_leaf
+    power_switch:
+      name: Power Switch
+    ac_on:
+      name: AC On
+    e_pedal_mode:
+      name: e-Pedal Mode
+
+text_sensor:
+  - platform: nissan_leaf_obd
+    nissan_leaf_obd_id: test_leaf
+    last_update:
+      name: Last Update
+    gear_position:
+      name: Gear Position
+    plug_state:
+      name: Plug State
+    charge_mode:
+      name: Charge Mode

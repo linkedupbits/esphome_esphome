@@ -1,0 +1,22 @@
+elm327:
+  - id: test_elm
+    uart_id: uart_bus
+    command_timeout: 5s
+    queries:
+      - name: ecu_group1
+        request_id: 0x79B
+        response_id: 0x7BB
+        service: "2101"
+
+text_sensor:
+  - platform: elm327
+    elm327_id: test_elm
+    raw_response:
+      name: Raw Response
+
+interval:
+  - interval: 5min
+    then:
+      - elm327.poll: test_elm
+      - elm327.poll:
+          id: test_elm
