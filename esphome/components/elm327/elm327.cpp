@@ -61,7 +61,7 @@ bool Elm327::request_poll() {
 }
 
 void Elm327::on_link_lost_() {
-  ESP_LOGW(TAG, "Adapter disconnected");
+  ESP_LOGD(TAG, "Adapter disconnected");
   this->client_.on_disconnected();
 #ifdef ELM327_DISCONNECT_CALLBACK_COUNT
   this->disconnect_callbacks_.call();
