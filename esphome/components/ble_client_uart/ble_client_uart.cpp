@@ -45,7 +45,7 @@ void BLEClientUART::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
   switch (event) {
     case ESP_GATTC_DISCONNECT_EVT:
       this->connected_ = false;
-      this->notify_handle_ = this->write_handle_ = 0;
+      this->notify_handle_ = this->cccd_handle_ = this->write_handle_ = 0;
       break;
     case ESP_GATTC_SEARCH_CMPL_EVT: {
       auto *write = this->parent()->get_characteristic(this->service_uuid_, this->write_uuid_);
@@ -58,14 +58,26 @@ void BLEClientUART::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
           (write->properties & ESP_GATT_CHAR_PROP_BIT_WRITE) ? ESP_GATT_WRITE_TYPE_RSP : ESP_GATT_WRITE_TYPE_NO_RSP;
       // The BLE client then turns notifications on at the device, which WRITE_DESCR below confirms
       this->notify_handle_ = this->parent()->find_char_handle(this->service_uuid_, this->notify_uuid_, true);
+      if (this->notify_handle_ == 0)
+        break;  // logged there
+      if (auto *cccd = this->parent()->get_config_descriptor(this->notify_handle_); cccd != nullptr) {
+        this->cccd_handle_ = cccd->handle;
+      } else {
+        ESP_LOGW(TAG, "Characteristic has no notifications to turn on");
+      }
       break;
     }
     case ESP_GATTC_WRITE_DESCR_EVT:
-      if (this->notify_handle_ != 0 && !this->connected_ && param->write.status == ESP_GATT_OK) {
-        this->rx_.clear();
-        this->node_state = espbt::ClientState::ESTABLISHED;
-        this->connected_ = true;
+      // Other nodes of the BLE client write descriptors too
+      if (this->cccd_handle_ == 0 || param->write.handle != this->cccd_handle_ || this->connected_)
+        break;
+      if (param->write.status != ESP_GATT_OK) {
+        ESP_LOGW(TAG, "Device refused to turn notifications on, status=%d", param->write.status);
+        break;
       }
+      this->rx_.clear();
+      this->node_state = espbt::ClientState::ESTABLISHED;
+      this->connected_ = true;
       break;
     case ESP_GATTC_NOTIFY_EVT:
       if (param->notify.handle == this->notify_handle_ && this->connected_ &&

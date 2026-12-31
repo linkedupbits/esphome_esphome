@@ -30,6 +30,7 @@ class BLEClientUART final : public uart::VirtualUARTComponent<512>, public Compo
   espbt::ESPBTUUID notify_uuid_;
   espbt::ESPBTUUID write_uuid_;
   uint16_t notify_handle_{0};
+  uint16_t cccd_handle_{0};  // the descriptor that turns notifications on
   uint16_t write_handle_{0};
   esp_gatt_write_type_t write_type_{ESP_GATT_WRITE_TYPE_RSP};
   bool connected_{false};
