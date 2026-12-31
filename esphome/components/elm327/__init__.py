@@ -2,6 +2,7 @@ import re
 
 from esphome import automation
 import esphome.codegen as cg
+from esphome.components import uart
 import esphome.config_validation as cv
 from esphome.const import CONF_NAME, CONF_SERVICE
 from esphome.cpp_generator import MockObj
@@ -9,7 +10,8 @@ from esphome.types import ConfigType
 
 CODEOWNERS = ["@linkedupbits"]
 DOMAIN = "elm327"
-IS_PLATFORM_COMPONENT = True
+DEPENDENCIES = ["uart"]
+MULTI_CONF = True
 
 CONF_ELM327_ID = "elm327_id"
 CONF_QUERIES = "queries"
@@ -21,8 +23,7 @@ CONF_COMMAND_TIMEOUT = "command_timeout"
 MAX_QUERY_NAME_LEN = 32
 
 elm327_ns = cg.esphome_ns.namespace("elm327")
-# The adapter driver; a platform (elm327_ble) declares the class that carries its bytes.
-Elm327 = elm327_ns.class_("Elm327", cg.Component)
+Elm327 = elm327_ns.class_("Elm327", cg.Component, uart.UARTDevice)
 
 
 def hex_service(value: str) -> str:
@@ -44,19 +45,26 @@ QUERY_SCHEMA = cv.Schema(
     }
 )
 
-# For a platform to extend; it overrides the ID with its own class and adds its connection options.
-ELM327_SCHEMA = cv.Schema(
-    {
-        cv.GenerateID(): cv.declare_id(Elm327),
-        # Queries sent on each poll on top of what other components register; their replies are logged and
-        # shown by the raw_response text sensor.
-        cv.Optional(CONF_QUERIES, default=[]): cv.ensure_list(QUERY_SCHEMA),
-        # How long to wait for the adapter's '>' prompt after each command.
-        cv.Optional(
-            CONF_COMMAND_TIMEOUT, default="5s"
-        ): cv.positive_time_period_milliseconds,
-    }
-).extend(cv.COMPONENT_SCHEMA)
+CONFIG_SCHEMA = (
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.declare_id(Elm327),
+            # Queries sent on each poll on top of what other components register; their replies are logged and
+            # shown by the raw_response text sensor.
+            cv.Optional(CONF_QUERIES, default=[]): cv.ensure_list(QUERY_SCHEMA),
+            # How long to wait for the adapter's '>' prompt after each command.
+            cv.Optional(
+                CONF_COMMAND_TIMEOUT, default="5s"
+            ): cv.positive_time_period_milliseconds,
+        }
+    )
+    .extend(uart.UART_DEVICE_SCHEMA)
+    .extend(cv.COMPONENT_SCHEMA)
+)
+
+FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
+    DOMAIN, require_tx=True, require_rx=True
+)
 
 _request_result_slot = cg.slot_counter("ELM327_RESULT_CALLBACK_COUNT")
 _request_cycle_end_slot = cg.slot_counter("ELM327_CYCLE_END_CALLBACK_COUNT")
@@ -92,11 +100,10 @@ automation.register_apply_action(
 )
 
 
-async def register_elm327(var: MockObj, config: ConfigType) -> None:
-    """Set up the driver a platform created with ELM327_QUERY_COUNT as its query capacity."""
+async def to_code(config: ConfigType) -> None:
+    var = await uart.new_uart_component(config, cg.RawExpression("ELM327_QUERY_COUNT"))
     # The define must exist; one spare slot when there are no queries
     request_query_slots(var, len(config[CONF_QUERIES]) or 1)
-    await cg.register_component(var, config)
     cg.add(var.set_command_timeout(config[CONF_COMMAND_TIMEOUT]))
     for q in config[CONF_QUERIES]:
         cg.add(

@@ -1,6 +1,5 @@
 #include "elm327.h"
 #include "esphome/core/application.h"
-#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 #include <cinttypes>
@@ -13,11 +12,10 @@ ESPHOME_LOG_TAG(TAG, "elm327");
 // The hooks are set here so that an add_query() error raised before setup() is logged
 Elm327::Elm327(size_t max_queries) {
   this->client_.init(max_queries);
-  this->client_.set_send(bind_method<&Elm327::write_bytes>(this));
+  this->client_.set_send(bind_method<&Elm327::send_>(this));
   this->client_.set_on_result(bind_method<&Elm327::on_result_>(this));
   this->client_.set_on_error(bind_method<&Elm327::on_error_>(this));
   this->client_.set_on_cycle_end(bind_method<&Elm327::on_cycle_end_>(this));
-  this->client_.set_on_setup_failed(bind_method<&Elm327::on_setup_failed_>(this));
 }
 
 void Elm327::setup() {
@@ -27,9 +25,24 @@ void Elm327::setup() {
 #endif
 }
 
-void Elm327::loop() { this->client_.loop(App.get_loop_component_start_time()); }
+void Elm327::loop() {
+  const uint32_t now = App.get_loop_component_start_time();
+  if (const bool up = this->parent_->is_connected(); up != this->link_up_) {
+    this->link_up_ = up;
+    if (up) {
+      this->discard_available();  // a prompt left over from before would pass for the first answer
+      this->client_.on_connected(now);
+    } else {
+      this->on_link_lost_();
+    }
+  }
+  if (this->link_up_)
+    this->read_available_chunks([this, now](const uint8_t *data, size_t len) { this->client_.on_rx(data, len, now); });
+  this->client_.loop(now);
+}
 
 void Elm327::dump_config() {
+  ESP_LOGCONFIG(TAG, "ELM327:");
   for (const auto &q : this->client_.queries()) {
     ESP_LOGCONFIG(TAG, "  Query %s: 0x%03X->0x%03X %s%s", q.name, q.request_id, q.response_id, q.service,
                   q.gate ? LOG_STR_LITERAL(" (gate)") : LOG_STR_LITERAL(""));
@@ -47,25 +60,21 @@ bool Elm327::request_poll() {
   return ok;
 }
 
-void Elm327::connected_() {
-  this->link_up_ = true;
-  this->client_.on_connected(millis());
-}
-
-void Elm327::disconnected_() {
-  // A failed connection attempt also ends up here; only the end of a working link is news.
-  bool was_up = this->link_up_;
-  this->link_up_ = false;
+void Elm327::on_link_lost_() {
+  ESP_LOGW(TAG, "Adapter disconnected");
   this->client_.on_disconnected();
-  if (was_up) {
-    ESP_LOGW(TAG, "Adapter disconnected");
 #ifdef ELM327_DISCONNECT_CALLBACK_COUNT
-    this->disconnect_callbacks_.call();
+  this->disconnect_callbacks_.call();
 #endif
-  }
 }
 
-void Elm327::receive_(const uint8_t *data, size_t len) { this->client_.on_rx(data, len, millis()); }
+bool Elm327::send_(const char *text, size_t len) {
+  if (!this->parent_->is_connected())
+    return false;
+  ESP_LOGV(TAG, "Sending %.*s", static_cast<int>(len - 1), text);  // without the '\r'
+  this->write_array(reinterpret_cast<const uint8_t *>(text), len);
+  return true;
+}
 
 void Elm327::on_result_(const Query &query, std::span<const uint8_t> data) {
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
@@ -102,11 +111,6 @@ void Elm327::on_cycle_end_(uint32_t replies) {
 #ifdef ELM327_CYCLE_END_CALLBACK_COUNT
   this->cycle_end_callbacks_.call(replies);
 #endif
-}
-
-void Elm327::on_setup_failed_() {
-  ESP_LOGW(TAG, "Adapter set-up failed %u times", ElmClient::MAX_INIT_RETRIES + 1);
-  this->reconnect();
 }
 
 }  // namespace esphome::elm327

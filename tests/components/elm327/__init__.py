@@ -13,5 +13,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("ELM327_DISCONNECT_CALLBACK_COUNT", 1)
         cg.add_define("USE_TEXT_SENSOR")
 
+    # A multi_conf component gets an empty list in the test build, so to_code would not run
+    manifest.multi_conf = False
     manifest.dependencies = manifest.dependencies + ["text_sensor"]
     manifest.to_code = to_code

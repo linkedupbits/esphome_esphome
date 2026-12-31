@@ -125,7 +125,6 @@ class ElmClientTest : public ::testing::Test {
     this->client_.set_on_result(bind_method<&ElmClientTest::on_result_>(this));
     this->client_.set_on_error(bind_method<&ElmClientTest::on_error_>(this));
     this->client_.set_on_cycle_end(bind_method<&ElmClientTest::on_cycle_end_>(this));
-    this->client_.set_on_setup_failed(bind_method<&ElmClientTest::on_setup_failed_>(this));
   }
 
   bool send_(const char *text, size_t len) {
@@ -151,11 +150,6 @@ class ElmClientTest : public ::testing::Test {
     this->cycle_ends_.push_back(replies);
     if (this->disconnect_in_ == "cycle_end")
       this->client_.on_disconnected();
-  }
-  // The hub drops the link here.
-  void on_setup_failed_() {
-    this->setup_failures_++;
-    this->client_.on_disconnected();
   }
 
   // One line and the '>' prompt, as the adapter sends them.
@@ -197,7 +191,6 @@ class ElmClientTest : public ::testing::Test {
   std::vector<uint32_t> cycle_ends_;
   std::vector<std::string> replies_;
   std::string disconnect_in_;
-  int setup_failures_{0};
 };
 
 TEST_F(ElmClientTest, PollSendsQueriesThenEndsCycle) {
@@ -253,7 +246,6 @@ TEST_F(ElmClientTest, QueryAddedWhileIdleStillPolls) {
   this->loop_();
   this->reply_ok_until_("2101");
   this->reply_ok_until_("2201");
-  EXPECT_FALSE(this->saw_error_("dropped"));
 }
 
 TEST_F(ElmClientTest, CanErrorSkipsRestOfThatEcu) {
@@ -289,6 +281,15 @@ TEST_F(ElmClientTest, TooLongReplyIsReportedAndDropped) {
   EXPECT_TRUE(this->results_.empty());
 }
 
+TEST_F(ElmClientTest, OverlongLineIsDropped) {
+  ASSERT_TRUE(this->client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
+  this->connect_();
+  this->reply_ok_until_("2101");
+  this->reply_(std::string(60, 'A') + "\r 7BB03620102 ");
+  ASSERT_EQ(this->results_.size(), 1u);
+  EXPECT_EQ(this->results_[0].second, std::vector<uint8_t>({0x62, 0x01, 0x02}));
+}
+
 TEST_F(ElmClientTest, TimeoutEndsTheCycle) {
   ASSERT_TRUE(this->client_.add_query({"a", 0x79B, 0x7BB, "2101"}));
   this->connect_();
@@ -299,16 +300,16 @@ TEST_F(ElmClientTest, TimeoutEndsTheCycle) {
   EXPECT_EQ(this->cycle_ends_, std::vector<uint32_t>({0}));
 }
 
-TEST_F(ElmClientTest, SetUpFailureIsRetriedThenReported) {
+TEST_F(ElmClientTest, FailedSetUpIsRetried) {
   this->client_.on_connected(this->now_);
   EXPECT_EQ(this->sent_.back(), "ATZ");
-  for (int i = 0; i < 60; i++)
-    this->loop_(1000);
-  size_t atz = 0;
-  for (const auto &s : this->sent_)
-    atz += s == "ATZ";
-  EXPECT_EQ(atz, 1u + ElmClient::MAX_INIT_RETRIES);
-  EXPECT_EQ(this->setup_failures_, 1);
+  this->loop_(5001);  // no answer
+  EXPECT_EQ(this->client_.state(), ElmClient::State::DISCONNECTED);
+  this->loop_(5001);
+  EXPECT_EQ(this->sent_, std::vector<std::string>({"ATZ", "ATZ"}));
+  this->reply_ok_until_("ATST64");
+  this->reply_("OK");
+  EXPECT_EQ(this->client_.state(), ElmClient::State::IDLE);
 }
 
 TEST_F(ElmClientTest, DisconnectFromInsideCallbacksIsSafe) {

@@ -1,5 +1,5 @@
 #pragma once
-// ELM327 client and ISO-TP reassembly for UDS through an ELM327 adapter, independent of the transport.
+// ELM327 client and ISO-TP reassembly for UDS through an ELM327 adapter, without the UART it runs on.
 // With headers on (see INIT_COMMANDS) the adapter prints each CAN frame as "<3 hex id><PCI + data>".
 
 #include <array>
@@ -9,6 +9,7 @@
 #include <span>
 
 #include "esphome/core/helpers.h"
+#include "esphome/core/line_reader.h"
 
 namespace esphome::elm327 {
 
@@ -27,6 +28,7 @@ struct Query {
 // Parses one ELM output line "<id:3 hex><1..8 bytes hex>", spaces tolerated. Returns false for anything else
 // (OK, NO DATA, echoes, banners...).
 bool parse_frame_line(const char *line, size_t len, uint16_t &id, std::array<uint8_t, 8> &bytes, size_t &count);
+
 class IsoTpAssembler {
  public:
   // ISO-TP allows 4095 bytes; a longer reply than this is dropped and reported.
@@ -59,20 +61,16 @@ class ElmClient {
   using ErrorFn = InstanceCallback<void(bool routine, const char *message)>;
   // A poll ended: all queries done, or cut short by a timeout. Not called for a poll a disconnection ended.
   using CycleEndFn = InstanceCallback<void(uint32_t replies)>;
-  using SetupFailedFn = InstanceCallback<void()>;
   // The last line of the adapter's answer to send_command(), e.g. "12.6V", "OK" or "?"; "" for no line, nullptr
   // when no answer came (timeout, send failure or disconnection).
   using ReplyFn = InstanceCallback<void(const char *reply)>;
 
   static constexpr uint32_t INIT_RETRY_MS = 10000;
-  static constexpr uint8_t MAX_INIT_RETRIES = 3;
 
   void set_send(SendFn fn) { this->send_ = fn; }
   void set_on_result(ResultFn fn) { this->on_result_ = fn; }
   void set_on_error(ErrorFn fn) { this->on_error_ = fn; }
   void set_on_cycle_end(CycleEndFn fn) { this->on_cycle_end_ = fn; }
-  // The set-up failed MAX_INIT_RETRIES more times while the transport stayed up.
-  void set_on_setup_failed(SetupFailedFn fn) { this->on_setup_failed_ = fn; }
   void set_command_timeout_ms(uint32_t ms) { this->timeout_ms_ = ms; }
 
   // Allocates the query table and the command queue; call once, before add_query().
@@ -108,14 +106,12 @@ class ElmClient {
     uint16_t arg;  // INIT: index, QUERY: query index, SET_HEADER/FC_HEADER/RX_FILTER: CAN id
   };
 
-  // Fixed-capacity FIFO: allocates only in ensure_capacity(), called from init().
+  // FIFO with room for the longest poll, allocated in init().
   class CommandQueue {
    public:
-    void ensure_capacity(size_t min_capacity);
+    void init(size_t capacity) { this->data_ = std::make_unique<Item[]>(capacity); }
     void clear() { this->size_ = this->head_ = 0; }
-    // Drops the item when there is no room; counted so it can be reported.
-    void push_back(Item item);
-    size_t take_dropped();
+    void push_back(Item item) { this->data_[this->size_++] = item; }
     bool empty() const { return this->head_ >= this->size_; }
     Item pop_front() { return this->data_[this->head_++]; }
     // Removes the not yet sent queries to one ECU; returns how many.
@@ -123,13 +119,12 @@ class ElmClient {
 
    protected:
     std::unique_ptr<Item[]> data_;
-    size_t capacity_{0};
     size_t size_{0};
     size_t head_{0};
-    size_t dropped_{0};
   };
 
-  static constexpr size_t LINE_SIZE = 48;
+  // Longer lines are dropped; a frame is 19 characters at most.
+  static constexpr size_t LINE_SIZE = 49;
   static constexpr size_t CMD_SIZE = 24;
   static constexpr uint16_t NO_QUERY = 0xFFFF;
   static constexpr uint16_t NO_ID = 0xFFFF;
@@ -139,8 +134,7 @@ class ElmClient {
   void enqueue_query_(uint16_t index);
   size_t format_(const Item &item, char *buf) const;
   void error_(bool routine, const char *format, ...) __attribute__((format(printf, 3, 4)));
-  void flush_line_();
-  void on_line_(const char *line, size_t len);
+  void on_line_(char *line, size_t len);
   void on_prompt_(uint32_t now);
   void end_query_();
   void stop_(State state);
@@ -153,7 +147,6 @@ class ElmClient {
   ResultFn on_result_{};
   ErrorFn on_error_{};
   CycleEndFn on_cycle_end_{};
-  SetupFailedFn on_setup_failed_{};
   ReplyFn command_done_{};
   const char *command_{nullptr};  // of send_command(), until answered
   FixedVector<Query> queries_;
@@ -164,22 +157,19 @@ class ElmClient {
   uint32_t timeout_ms_{5000};
   uint32_t replies_{0};
   const char *last_error_{nullptr};  // an ELM error line, or "?" for a rejected command
-  size_t line_len_{0};
   uint16_t cur_query_{NO_QUERY};
   uint16_t cur_req_{NO_ID};
   uint16_t cur_resp_{NO_ID};
-  char line_[LINE_SIZE];
+  LineReader<LINE_SIZE, '\r', '\n'> line_;
   char cur_cmd_[CMD_SIZE];
-  char reply_[LINE_SIZE + 1];  // to send_command()
+  char reply_[LINE_SIZE];  // to send_command()
   State state_{State::DISCONNECTED};
   Cmd cur_kind_{Cmd::INIT};
-  uint8_t init_retries_{0};
   bool transport_up_{false};
   bool poll_wanted_{false};
   bool cycle_running_{false};  // its end is still to be reported
   bool waiting_{false};
   bool have_msg_{false};
-  bool line_overflow_{false};
 };
 
 }  // namespace esphome::elm327

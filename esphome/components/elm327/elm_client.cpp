@@ -94,29 +94,6 @@ IsoTpAssembler::Result IsoTpAssembler::feed(uint16_t id, std::span<const uint8_t
   }
 }
 
-void ElmClient::CommandQueue::ensure_capacity(size_t min_capacity) {
-  if (min_capacity <= this->capacity_)
-    return;
-  auto data = std::make_unique<Item[]>(min_capacity);
-  std::copy_n(this->data_.get(), this->size_, data.get());
-  this->data_ = std::move(data);
-  this->capacity_ = min_capacity;
-}
-
-void ElmClient::CommandQueue::push_back(Item item) {
-  if (this->size_ < this->capacity_) {
-    this->data_[this->size_++] = item;
-  } else {
-    this->dropped_++;
-  }
-}
-
-size_t ElmClient::CommandQueue::take_dropped() {
-  size_t dropped = this->dropped_;
-  this->dropped_ = 0;
-  return dropped;
-}
-
 size_t ElmClient::CommandQueue::remove_queries(const FixedVector<Query> &queries, uint16_t request_id) {
   size_t write = this->head_;
   for (size_t read = this->head_; read < this->size_; read++) {
@@ -132,7 +109,7 @@ size_t ElmClient::CommandQueue::remove_queries(const FixedVector<Query> &queries
 
 void ElmClient::init(size_t max_queries) {
   this->queries_.init(max_queries);
-  this->queue_.ensure_capacity(std::max(NUM_INIT_COMMANDS, max_queries * MAX_ITEMS_PER_QUERY));
+  this->queue_.init(std::max(NUM_INIT_COMMANDS, max_queries * MAX_ITEMS_PER_QUERY));
 }
 
 bool ElmClient::add_query(const Query &query) {
@@ -172,7 +149,6 @@ bool ElmClient::add_query(const Query &query) {
 
 void ElmClient::on_connected(uint32_t now) {
   this->transport_up_ = true;
-  this->init_retries_ = 0;
   this->start_init_(now);
 }
 
@@ -210,17 +186,17 @@ void ElmClient::abort_(State state) {
 
 void ElmClient::on_rx(const uint8_t *data, size_t len, uint32_t now) {
   for (size_t i = 0; i < len; i++) {
-    char c = static_cast<char>(data[i]);
+    uint8_t c = data[i];
+    bool prompt = false;
     if (c == '>') {
-      this->flush_line_();
-      this->on_prompt_(now);
-    } else if (c == '\r' || c == '\n') {
-      this->flush_line_();
-    } else if (this->line_len_ < LINE_SIZE) {
-      this->line_[this->line_len_++] = c;
-    } else {
-      this->line_overflow_ = true;
+      c = '\r';  // the prompt also ends a line
+      prompt = true;
     }
+    size_t line_len = 0;
+    if (char *line = this->line_.feed(c, line_len))
+      this->on_line_(line, line_len);
+    if (prompt)
+      this->on_prompt_(now);
   }
 }
 
@@ -230,15 +206,6 @@ void ElmClient::loop(uint32_t now) {
     this->abort_(this->state_ == State::INIT ? State::DISCONNECTED : State::IDLE);
   }
   if (this->transport_up_ && this->state_ == State::DISCONNECTED && now - this->init_at_ > INIT_RETRY_MS) {
-    if (this->init_retries_ >= MAX_INIT_RETRIES) {
-      this->init_retries_ = 0;
-      this->init_at_ = now;
-      if (this->on_setup_failed_.is_set())
-        this->on_setup_failed_.invoke();
-      return;
-    }
-    this->init_retries_++;
-    this->error_(false, "Retrying the adapter set-up");
     this->start_init_(now);
     return;
   }
@@ -284,8 +251,6 @@ void ElmClient::start_(State state, uint32_t now) {
     for (size_t i = 0; i < this->queries_.size(); i++)
       this->enqueue_query_(static_cast<uint16_t>(i));
   }
-  if (size_t dropped = this->queue_.take_dropped(); dropped > 0)
-    this->error_(false, "%zu commands dropped, the queue is too small (a bug)", dropped);
   if (this->queue_.empty()) {
     this->state_ = State::IDLE;
     return;
@@ -351,28 +316,17 @@ void ElmClient::error_(bool routine, const char *format, ...) {
   this->on_error_.invoke(routine, buf);
 }
 
-void ElmClient::flush_line_() {
-  size_t len = this->line_len_;
-  bool overflow = this->line_overflow_;
-  this->line_len_ = 0;
-  this->line_overflow_ = false;
-  if (overflow)
-    return;  // longer than any line worth reading (frames are 19 characters at most)
-  size_t b = 0;
-  while (b < len && this->line_[b] == ' ')
-    b++;
-  while (len > b && this->line_[len - 1] == ' ')
+void ElmClient::on_line_(char *line, size_t len) {
+  while (len > 0 && line[len - 1] == ' ')
+    line[--len] = '\0';
+  while (*line == ' ') {
+    line++;
     len--;
-  if (len > b)
-    this->on_line_(this->line_ + b, len - b);
-}
-
-void ElmClient::on_line_(const char *line, size_t len) {
-  if (!this->waiting_)
+  }
+  if (len == 0 || !this->waiting_)
     return;
   if (this->cur_kind_ == Cmd::USER) {
-    memcpy(this->reply_, line, len);
-    this->reply_[len] = '\0';
+    memcpy(this->reply_, line, len + 1);
     return;
   }
   if (this->cur_kind_ == Cmd::QUERY) {
@@ -392,12 +346,12 @@ void ElmClient::on_line_(const char *line, size_t len) {
       return;
     }
   }
-  if (len == 1 && line[0] == '?') {
+  if (strcmp(line, "?") == 0) {
     this->last_error_ = REJECTED;
     return;
   }
   for (const char *e : ELM_ERRORS) {
-    if (len == strlen(e) && memcmp(line, e, len) == 0) {
+    if (strcmp(line, e) == 0) {
       this->last_error_ = e;
       return;
     }
@@ -460,8 +414,7 @@ void ElmClient::end_query_() {
 void ElmClient::stop_(State state) {
   this->queue_.clear();
   this->waiting_ = false;
-  this->line_len_ = 0;
-  this->line_overflow_ = false;
+  this->line_.reset();
   this->end_query_();
   this->cur_req_ = this->cur_resp_ = NO_ID;
   this->state_ = state;

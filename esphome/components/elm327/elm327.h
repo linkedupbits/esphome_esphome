@@ -1,5 +1,6 @@
 #pragma once
 
+#include "esphome/components/uart/uart.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
@@ -15,11 +16,11 @@
 
 namespace esphome::elm327 {
 
-// An ELM327 OBD adapter, however it is connected; a subclass carries the bytes. Sets the adapter up once connected,
-// then on each request_poll() sends every registered UDS query in turn. The replies (PCI stripped, the response SID
-// first) go to the result callbacks. Vehicle components register the queries, decode the replies and decide when to
-// poll and when to hold the link; this component knows nothing about any vehicle.
-class Elm327 : public Component {
+// An ELM327 OBD adapter on a UART, wired or not (Bluetooth, TCP, USB). Sets the adapter up once connected, then on each
+// request_poll() sends every registered UDS query in turn. The replies (PCI stripped, the response SID first) go to the
+// result callbacks. Vehicle components register the queries, decode the replies and decide when to poll and when to
+// hold the link; this component knows nothing about any vehicle.
+class Elm327 final : public Component, public uart::UARTDevice {
  public:
   // max_queries is the size of the query table: one for each add_query() call
   explicit Elm327(size_t max_queries);
@@ -45,7 +46,7 @@ class Elm327 : public Component {
   template<typename F> void add_cycle_end_callback(F &&cb) { this->cycle_end_callbacks_.add(std::forward<F>(cb)); }
 #endif
 #ifdef ELM327_DISCONNECT_CALLBACK_COUNT
-  // The link to a connected adapter ended, lost or dropped by set_link_enabled(false).
+  // The UART reports that its connection ended; a wired one never does.
   template<typename F> void add_disconnect_callback(F &&cb) { this->disconnect_callbacks_.add(std::forward<F>(cb)); }
 #endif
   // Polls as soon as the adapter is idle. A request made while disconnected is refused (returns false): ask again
@@ -53,10 +54,7 @@ class Elm327 : public Component {
   bool request_poll();
   // Sends an AT command (e.g. "ATRV"); see ElmClient::send_command().
   bool send_command(const char *command, ElmClient::ReplyFn done) { return this->client_.send_command(command, done); }
-  // Connects to the adapter, or disconnects and stays away; a connection with nothing to drop ignores it. Safe to
-  // call from any of the callbacks above.
-  virtual void set_link_enabled(bool enabled) {}
-  // The link is up, though the set-up may still be running; is_ready() also needs it done and the adapter idle.
+  // The UART is connected, though the set-up may still be running; is_ready() also needs it done and the adapter idle.
   bool is_connected() const { return this->link_up_; }
   // Connected, set up, and not polling.
   bool is_ready() const { return this->link_up_ && this->client_.state() == ElmClient::State::IDLE; }
@@ -69,22 +67,11 @@ class Elm327 : public Component {
 #endif
 
  protected:
-  // Writes `len` bytes to the adapter; false when that was not possible.
-  virtual bool write_bytes(const char *text, size_t len) = 0;
-  // Set-up keeps failing while the link is up: a subclass that can reconnect does so here.
-  virtual void reconnect() {}
-
-  // For the subclass: the adapter can now be written to; the link ended (also a failed attempt); bytes arrived.
-  void connected_();
-  void disconnected_();
-  void receive_(const uint8_t *data, size_t len);
-  // Drops whatever is running ahead of a deliberate disconnection, which disconnected_() then reports.
-  void stop_client_() { this->client_.on_disconnected(); }
-
+  void on_link_lost_();
+  bool send_(const char *text, size_t len);
   void on_result_(const Query &query, std::span<const uint8_t> data);
   void on_error_(bool routine, const char *message);
   void on_cycle_end_(uint32_t replies);
-  void on_setup_failed_();
 
   ElmClient client_;
 #ifdef ELM327_RESULT_CALLBACK_COUNT

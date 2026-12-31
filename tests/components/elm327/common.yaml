@@ -1,13 +1,6 @@
-ble_client:
-  - mac_address: 01:02:03:04:05:06
-    id: test_elm_client
-
 elm327:
-  - platform: elm327_ble
-    id: test_elm
-    ble_client_id: test_elm_client
-    service_uuid: 0xFFE0
-    characteristic_uuid: 0xFFE1
+  - id: test_elm
+    uart_id: uart_bus
     command_timeout: 5s
     queries:
       - name: ecu_group1
