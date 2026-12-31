@@ -81,6 +81,7 @@ ISOLATED_SIGNATURE_PREFIX = "isolated_"
 # NOTE: This should be kept in sync with both test_build_components and split_components_for_ci.py
 ISOLATED_COMPONENTS = {
     "animation": "Has display lambda in common.yaml that requires existing display platform - breaks when merged without display",
+    "ble_client_uart": "Defines UARTs of its own - merged with a package uart bus, uart_id of other components is ambiguous",
     "cdc_acm_uart": "Depends on tinyusb which conflicts with usb_host",
     "esphome": "Defines devices/areas in esphome: section that are referenced in other sections - breaks when merged",
     "daikin_madoka": "Needs esp32_ble with io_capability: display_yes_no, which a merged esp32_ble: block overrides",
